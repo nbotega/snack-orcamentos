@@ -264,6 +264,10 @@ tailwind.config = {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
           SnackStudios
         </div>
+        <div class="nav-item" data-route="snorder" title="Snorder: previsão de custos externos por orçamento aprovado">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/></svg>
+          Snorder
+        </div>
         <div class="nav-item" data-route="custos">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           Custos
@@ -927,7 +931,7 @@ const VIEW_TITLES = {
   'nota-rapida':'Nota Rápida',
   'relatorio-mensal':'Relatório de Custos',
   'backlog':'Backlog de Faturamento',
-  'usuarios':'Usuários & Acessos', realizado:'Realizado × Orçado', validador:'Validar NF Rápida', anexo:'Anexo', pipeline:'Pipeline Comercial', snackflow:'SnackFlow · Horas & Realizado', 'cadastro-clientes':'Cadastro de Clientes', snackstudios:'SnackStudios · Agenda dos Estúdios'
+  'usuarios':'Usuários & Acessos', realizado:'Realizado × Orçado', validador:'Validar NF Rápida', anexo:'Anexo', pipeline:'Pipeline Comercial', snackflow:'SnackFlow · Horas & Realizado', 'cadastro-clientes':'Cadastro de Clientes', snackstudios:'SnackStudios · Agenda dos Estúdios', snorder:'Snorder · Previsão de Custos Externos'
 };
 
 function navigate(r, ctx) {
@@ -995,6 +999,7 @@ function render() {
   else if (r==='pipeline') { el.innerHTML = renderPipeline(); if (!STATE.pipe.carregado) carregarPipeline(); }
   else if (r==='snackflow') { el.innerHTML = renderSnackFlow(); if (!STATE.sf.carregado) carregarSnackFlow(); else if (STATE.sf.equipeDesatualizada){ STATE.sf.equipeDesatualizada = false; sfRecarregar(); } }
   else if (r==='snackstudios') { el.innerHTML = renderSnackStudios(); carregarStudios(); }
+  else if (r==='snorder') { el.innerHTML = renderSnorder(); carregarSnorder(); }
   else if (r==='cadastro-clientes') { el.innerHTML = renderCadClientes(); carregarClientesCad(); }
   // Aplica formatação BRL em todos inputs marcados depois do render
   aplicarBRLEmTodos();
@@ -4969,6 +4974,7 @@ const ABAS_DEF = [
   {id:'pipeline', nome:'Pipeline'},
   {id:'snackflow', nome:'SnackFlow'},
   {id:'snackstudios', nome:'SnackStudios'},
+  {id:'snorder', nome:'Snorder'},
   {id:'custos', nome:'Custos'},
   {id:'nota-rapida', nome:'Nota rápida'},
   {id:'validador', nome:'Validar NF Rápida'},
@@ -4979,6 +4985,8 @@ const ABAS_DEF = [
   {id:'tipos', nome:'Tipos de Orçamento'}
 ];
 // Sub-rotas herdam a permissão da aba "pai"
+// Abas liberadas à parte: "Todas as abas" não inclui; só admin ou marcação explícita
+const ABAS_A_PARTE = ['pipeline','snackflow','snorder'];
 const ABA_PAI = { detalhe:'orcamentos', carta:'orcamentos', cliente:'clientes', anexo:'validador' };
 STATE.acesso = null; // registro do usuário logado
 STATE.usuariosAcesso = []; // lista (só admin)
@@ -5006,6 +5014,7 @@ function podeAba(r){
   if (r === 'anexo') return podeAba('validador') || usuarioPodeRelatorioNfRapida();
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
+  if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snorder'));
   if (!a) return true;
   if (a.ativo === false) return false;
   if (a.admin) return true;
@@ -5015,7 +5024,7 @@ function podeAba(r){
   return abas.includes(base);
 }
 function primeiraAbaPermitida(){
-  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','custos','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
+  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','snorder','custos','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
   return ordem.find(r => podeAba(r)) || 'nota-rapida';
 }
 function aplicarAcessoNaUI(){
@@ -5256,8 +5265,8 @@ function renderUsuarioConfig(i){
       </div>
       <div>
         <div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold mb-2">Abas</div>
-        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline e SnackFlow)')}
-        ${ABAS_DEF.map(a => (a.id==='pipeline'||a.id==='snackflow') ? linha(a.nome + ' <span class="text-[10px] text-ink-500">(liberada à parte)</span>', cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin)) : linha(a.nome, cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas))).join('')}
+        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline, SnackFlow e Snorder)')}
+        ${ABAS_DEF.map(a => ABAS_A_PARTE.includes(a.id) ? linha(a.nome + ' <span class="text-[10px] text-ink-500">(liberada à parte)</span>', cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin)) : linha(a.nome, cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas))).join('')}
       </div>
     </div>
     <div class="p-6 border-t border-ink-800 flex items-center justify-between gap-2">
@@ -5308,7 +5317,7 @@ function renderUsuariosTabelaAntiga(){
             return `<span class="text-xs text-green-400" title="Último acesso: ${ult}">ativo</span> ${podeSenha?`<button class="btn-ghost text-xs ml-1" onclick="abrirModalSenha('${u.email}', false)">Senha</button>`:`<button class="btn-ghost text-xs ml-1" onclick="enviarLinkSenhaAdmin('${u.email}')" title="A pessoa recebe um link pra criar uma nova senha">Link de senha</button>`}`;
           })()}</td>
           <td class="px-3 py-2 text-center bg-ink-900/30">${cb(todas, `toggleAcessoTodas(${i},this.checked)`)}</td>
-          ${ABAS_DEF.map(a=>`<td class="px-3 py-2 text-center">${(a.id==='pipeline'||a.id==='snackflow') ? cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin) : cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas)}</td>`).join('')}
+          ${ABAS_DEF.map(a=>`<td class="px-3 py-2 text-center">${ABAS_A_PARTE.includes(a.id) ? cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin) : cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas)}</td>`).join('')}
           <td class="px-3 py-2 text-right whitespace-nowrap">
             <button class="btn-ghost text-xs" onclick="salvarUsuarioAcesso(${i})" id="btn-salvar-user-${i}">Salvar</button>
             ${ehEu?'':`<button class="btn-ghost text-xs text-red-400" onclick="removerUsuarioAcesso(${i})" title="Remove só o controle de acesso (o login continua existindo)">Remover</button>`}
@@ -5510,14 +5519,14 @@ function toggleAcessoPais(i,pais,on){
 }
 function toggleAcessoTodas(i,on){
   const u=STATE.usuariosAcesso[i];
-  const extras = (u.abas||[]).filter(x=>x==='pipeline'||x==='snackflow');
-  u.abas = on ? ['*', ...extras] : [...ABAS_DEF.filter(a=>a.id!=='pipeline'&&a.id!=='snackflow').map(a=>a.id), ...extras];
+  const extras = (u.abas||[]).filter(x=>ABAS_A_PARTE.includes(x));
+  u.abas = on ? ['*', ...extras] : [...ABAS_DEF.filter(a=>!ABAS_A_PARTE.includes(a.id)).map(a=>a.id), ...extras];
   const mc=document.getElementById('modal-usuario-conteudo'); if(mc) mc.innerHTML=renderUsuarioConfig(i);
   marcarPendente(i);
 }
 function toggleAcessoAba(i,aba,on){
   const u=STATE.usuariosAcesso[i];
-  if (aba==='pipeline' || aba==='snackflow'){ // liberados à parte; mantém o "*" se existir
+  if (ABAS_A_PARTE.includes(aba)){ // liberados à parte; mantém o "*" se existir
     let a=(u.abas||[]).filter(x=>x!==aba); if(on) a.push(aba); u.abas=a; marcarPendente(i);
     if (aba==='snackflow'){ if (on) abrirPerguntaSnackFlow(i); else rerenderUsuarioConfig(i); }
     return;
@@ -9396,6 +9405,457 @@ async function sfExcluirTarefaPainel(id){
   document.getElementById('modal-sf')?.remove(); await sfRecarregar(); sfPosTarefa();
 }
 
+
+/* =============================================================
+   MÓDULO SNORDER — previsão de custos externos (Cachê, Produção, Mídia, Freela)
+   Só orçamentos "Aprovada". Cada Snorder tem número de controle (SNO-AAAA-NNNN), debita o saldo da
+   categoria do orçamento e gera um PDF assinado. Cancelar devolve o saldo (não existe exclusão).
+   Tabelas e funções: migrations/2026-11-27_snorder.sql. O saldo e o número são sempre decididos no banco
+   (snorder_saldo / snorder_criar / snorder_cancelar); a tela só mostra e pré-valida.
+   Acesso: administradores ou usuários com a aba "Snorder" marcada (liberada à parte, como Pipeline e SnackFlow).
+============================================================= */
+const SNO_CATS = {
+  cache:    { nome:'Cachê',    cor:'#FF5722' },
+  producao: { nome:'Produção', cor:'#A855F7' },
+  midia:    { nome:'Mídia',    cor:'#2E6BFF' },
+  frila:    { nome:'Freela',   cor:'#EC4899' }
+};
+// Logo oficial Snack (brandbook › Logo › snack-logo-preto-nacho-amarelo.svg) — SN▶CK com o nacho, sem o chevron antigo
+const SNO_LOGO_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"37.2 235.3 1438.5 352.0\"><path transform=\"translate(50.20 548.45)\" fill=\"#111111\" d=\"M139.1 8.9C215.7 8.9 263.5 -24.7 263.5 -85.1C263.5 -128.3 239.6 -159.1 185.3 -171L127.5 -183.7C112.5 -187.2 106.7 -192.6 106.7 -200.7C106.7 -211.9 117.9 -216.9 135.2 -216.9C155.6 -216.9 164.5 -209.9 166.8 -195.7L250.4 -195.7C247.3 -252.7 208.8 -280.8 136.4 -280.8C53.2 -280.8 20.8 -243.8 20.8 -194.5C20.8 -146.8 50.8 -124.4 94.8 -114.8L152.2 -102.1C167.9 -98.6 176.4 -92.4 176.4 -80.5C176.4 -66.6 165.2 -59.7 142.5 -59.7C115.6 -59.7 102.5 -69.3 100.5 -90.9L13.9 -90.9C18.9 -25.4 63.2 8.9 139.1 8.9Z\"/><path transform=\"translate(302.51 548.45)\" fill=\"#111111\" d=\"M193 -181L193 -130.6C185.7 -143.3 178.3 -156.4 170.6 -169.1L108.6 -274.3L23.1 -274.3L23.1 0L107.9 0L107.9 -142.1C115.9 -127.9 124 -113.2 132.5 -99L190.3 0L277.7 0L277.7 -274.3L193 -274.3Z\"/><path transform=\"translate(868.25 548.45)\" fill=\"#111111\" d=\"M154.1 8.9C226.9 8.9 279.3 -35.1 285.1 -106.7L199.1 -106.7C196.1 -75.1 181.4 -59.7 154.9 -59.7C123.3 -59.7 103.6 -83.2 103.6 -136.7C103.6 -187.2 122.9 -212.2 154.9 -212.2C179.1 -212.2 195.3 -198.4 199.1 -170.3L284.3 -170.3C276.2 -238.8 225 -280.8 154.1 -280.8C74.3 -280.8 17.3 -225.3 17.3 -136C17.3 -46.6 74.3 8.9 154.1 8.9Z\"/><path transform=\"translate(1140.59 548.45)\" fill=\"#111111\" d=\"M294.3 -274.3L188 -274.3L109.4 -187.2L109.4 -274.3L23.1 -274.3L23.1 0L109.4 0L109.4 -82.8L132.1 -107.5L198.4 0L305.1 0L191.8 -164.9Z\"/><g transform=\"translate(594.85 257.95) scale(1.5335)\"><path fill=\"#F0D20A\" d=\"M26.5 192.6C20.5 192.2 12.9 188.3 9.7 183.5C6.6 178.8 7.0 170.5 7.4 164.0C7.8 157.5 10.5 151.0 12.2 144.5C13.8 138.0 15.8 131.6 17.2 125.1C18.6 118.6 20.1 112.2 20.6 105.5C21.2 98.9 21.2 92.0 20.6 85.4C20.1 78.8 18.5 72.5 17.4 66.0C16.3 59.5 14.5 53.1 13.9 46.4C13.3 39.8 12.1 32.4 13.9 26.3C15.6 20.2 19.4 13.0 24.4 9.9C29.3 6.7 37.3 6.6 43.6 7.4C49.9 8.2 56.2 11.7 62.3 14.5C68.4 17.2 74.4 20.4 80.2 23.6C86.1 26.8 91.7 30.5 97.6 33.8C103.4 37.1 109.4 40.1 115.2 43.4C121.0 46.8 126.7 50.4 132.4 53.8C138.1 57.3 144.1 60.4 149.6 64.2C155.2 67.9 161.8 71.2 165.6 76.3C169.5 81.3 172.7 88.5 172.6 94.5C172.6 100.6 169.2 107.8 165.2 112.8C161.3 117.7 154.5 120.7 148.9 124.4C143.3 128.0 137.4 131.3 131.6 134.7C125.9 138.2 120.1 141.5 114.4 145.1C108.7 148.6 103.1 152.3 97.4 155.8C91.7 159.4 86.0 162.8 80.2 166.2C74.4 169.5 68.5 172.8 62.7 176.1C56.9 179.4 51.4 183.4 45.3 186.2C39.3 188.9 32.4 193.0 26.5 192.6Z\"/></g></svg>";
+// Great Vibes (SIL OFL 1.1, Google Fonts), subconjunto (letras latinas com acento, espaço, hífen, ponto e apóstrofo) em woff2 — usada só na assinatura do PDF
+const SNO_FONT_B64 = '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';
+STATE.snorder = { lista:[], carregado:false, semTabela:false, erro:null, busca:'', cat:'', status:'Ativa', saldo:null, salvando:false };
+
+function snoSemModulo(error){
+  const m = String(error?.message||'') + ' ' + String(error?.code||'');
+  return stTabelaInexistente(error) || /PGRST202|42883|Could not find the function|function .* does not exist/i.test(m);
+}
+function snoR2(v){ return Math.round((Number(v)||0) * 100) / 100; }
+function snoCents(v){ return Math.round((Number(v)||0) * 100); }
+function snoFmt(v, pais){
+  const m = MOEDA_INFO[pais] || MOEDA_INFO.BR;
+  const num = (Number(v)||0).toLocaleString(m.locale, { minimumFractionDigits:2, maximumFractionDigits:2 });
+  return `${m.simbolo} ${num}`;
+}
+function snoDataHora(iso, pais){
+  if (!iso) return '—';
+  const tz = pais === 'PT' ? 'Europe/Lisbon' : 'America/Sao_Paulo';
+  try {
+    const d = new Date(iso);
+    const dia = d.toLocaleDateString('pt-BR', { timeZone: tz, day:'2-digit', month:'2-digit', year:'numeric' });
+    const hora = d.toLocaleTimeString('pt-BR', { timeZone: tz, hour:'2-digit', minute:'2-digit' });
+    return `${dia} às ${hora}`;
+  } catch(e){ return String(iso); }
+}
+function snoNorm(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+function snoMsgErro(error){
+  const txt = String(error?.message || error || '');
+  const det = String(error?.details || '');
+  const f = (re, s) => { const m = (s||'').match(re); return m ? Number(m[1]) : null; };
+  if (/saldo_insuficiente/.test(txt)){
+    const saldo = f(/saldo=(-?[0-9.]+)/, det);
+    return saldo != null ? `Valor acima do saldo disponível da categoria (${snoFmt(saldo, STATE.pais)}). Reduza o valor ou escolha outro orçamento.` : 'Valor acima do saldo disponível da categoria.';
+  }
+  if (/not_authorized/.test(txt)) return 'Seu usuário não tem permissão para a aba Snorder. Fale com um administrador.';
+  if (/orcamento_nao_aprovado/.test(txt)) return 'Esse orçamento não está com status Aprovada.';
+  if (/orcamento_nao_encontrado/.test(txt)) return 'Orçamento não encontrado.';
+  if (/fornecedor_obrigatorio/.test(txt)) return 'Informe o nome do fornecedor.';
+  if (/valor_invalido/.test(txt)) return 'Informe um valor maior que zero.';
+  if (/categoria_invalida/.test(txt)) return 'Escolha a categoria.';
+  if (/motivo_obrigatorio/.test(txt)) return 'Informe o motivo do cancelamento.';
+  if (/snorder_nao_ativa/.test(txt)) return 'Essa Snorder já estava cancelada.';
+  if (snoSemModulo(error)) return 'O módulo Snorder ainda não foi ativado no banco (falta rodar a migração migrations/2026-11-27_snorder.sql).';
+  return txt || 'Erro inesperado.';
+}
+
+// ---------- Carga ----------
+async function carregarSnorder(){
+  const s = STATE.snorder;
+  try {
+    const r = await sb.from('snorders').select('*').eq('pais', STATE.pais).order('criado_em', { ascending:false }).limit(1000);
+    if (r.error){
+      if (snoSemModulo(r.error)){ s.semTabela = true; s.lista = []; }
+      else throw r.error;
+    } else { s.semTabela = false; s.lista = r.data || []; }
+    s.erro = null;
+  } catch(e){ console.error(e); s.erro = e.message || String(e); }
+  s.carregado = true;
+  snoRepintar();
+}
+function snoRepintar(){
+  if (STATE.route !== 'snorder') return;
+  const el = document.getElementById('view'); if (!el) return;
+  el.innerHTML = renderSnorder();
+}
+
+// ---------- Lista ----------
+function snoFiltradas(){
+  const s = STATE.snorder; const q = snoNorm(s.busca).trim();
+  return (s.lista||[]).filter(x => {
+    if (s.status && x.status !== s.status) return false;
+    if (s.cat && x.categoria !== s.cat) return false;
+    if (q){
+      const alvo = snoNorm([x.numero, x.fornecedor, x.cliente, x.projeto, x.orcamento_id, x.criado_por_nome].join(' '));
+      if (!q.split(/\s+/).every(p => alvo.includes(p))) return false;
+    }
+    return true;
+  });
+}
+function snoCardResumo(lista){
+  return Object.entries(SNO_CATS).map(([k, c]) => {
+    const ativas = lista.filter(x => x.categoria === k && x.status === 'Ativa');
+    const total = ativas.reduce((a, x) => a + Number(x.valor||0), 0);
+    return `<div class="card p-4" style="border-left:4px solid ${c.cor}">
+      <div class="text-[11px] uppercase tracking-widest text-ink-500 font-semibold">${c.nome}</div>
+      <div class="font-display font-bold text-xl tabular-nums mt-1">${snoFmt(total, STATE.pais)}</div>
+      <div class="text-[11px] text-ink-400 mt-0.5">${ativas.length} Snorder${ativas.length===1?'':'s'} ativa${ativas.length===1?'':'s'}</div>
+    </div>`;
+  }).join('');
+}
+function snoCardLista(x){
+  const c = SNO_CATS[x.categoria] || { nome:x.categoria, cor:'#888' };
+  const cancelada = x.status === 'Cancelada';
+  return `<div class="card p-4 flex flex-col gap-3" style="border-left:4px solid ${c.cor};${cancelada?'opacity:.72':''}">
+    <div class="flex items-start justify-between gap-2 flex-wrap">
+      <div class="font-mono font-bold text-sm tracking-wide">${escapeHtml(x.numero)}</div>
+      <div class="flex items-center gap-1.5">
+        <span class="pill" style="background:${c.cor}22;color:${c.cor};border:1px solid ${c.cor}55">${escapeHtml(c.nome)}</span>
+        <span class="pill ${cancelada?'pill-red':'pill-green'}">${cancelada?'Cancelada':'Ativa'}</span>
+      </div>
+    </div>
+    <div>
+      <div class="font-display font-bold text-lg leading-tight">${escapeHtml(x.fornecedor)}</div>
+      <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.cliente||'')}${x.projeto ? ' · ' + escapeHtml(x.projeto) : ''} <span class="text-ink-500">(orç. ${escapeHtml(x.orcamento_id)})</span></div>
+    </div>
+    <div class="flex items-end justify-between gap-3">
+      <div class="font-display font-bold text-2xl tabular-nums ${cancelada?'line-through':''}">${snoFmt(x.valor, x.pais)}</div>
+      <div class="text-[11px] text-ink-400 text-right leading-snug">saldo da categoria<br><span class="tabular-nums">${snoFmt(x.saldo_antes, x.pais)} → ${snoFmt(x.saldo_depois, x.pais)}</span></div>
+    </div>
+    ${x.observacoes ? `<div class="text-xs text-ink-400 whitespace-pre-line">${escapeHtml(x.observacoes)}</div>` : ''}
+    <div class="text-[11px] text-ink-500">criada por ${escapeHtml(x.criado_por_nome||'')} em ${snoDataHora(x.criado_em, x.pais)}</div>
+    ${cancelada ? `<div class="text-[11px] text-red-400">Cancelada por ${escapeHtml(x.cancelado_por_nome||'')} em ${snoDataHora(x.cancelado_em, x.pais)} — ${escapeHtml(x.motivo_cancelamento||'')}</div>` : ''}
+    <div class="flex items-center gap-2 mt-auto pt-1">
+      <button class="btn btn-ghost text-xs" onclick="snorderPDF('${x.id}')">📄 PDF</button>
+      ${cancelada ? '' : `<button class="btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">Cancelar Snorder</button>`}
+    </div>
+  </div>`;
+}
+function snoMiolo(){
+  const lista = snoFiltradas();
+  return `
+    <div id="sno-resumo" class="grid grid-cols-2 lg:grid-cols-4 gap-3">${snoCardResumo(lista)}</div>
+    <div id="sno-lista">${lista.length
+      ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${lista.map(snoCardLista).join('')}</div>`
+      : `<div class="card p-10 text-center text-ink-400 text-sm">${STATE.snorder.lista.length ? 'Nenhuma Snorder com esses filtros.' : 'Ainda não há Snorders. Clique em “+ Nova Snorder” para criar a primeira.'}</div>`}
+    </div>`;
+}
+function snoFiltrar(){
+  const s = STATE.snorder;
+  s.busca = document.getElementById('sno-busca')?.value || '';
+  s.cat = document.getElementById('sno-f-cat')?.value || '';
+  s.status = document.getElementById('sno-f-status')?.value ?? 'Ativa';
+  const m = document.getElementById('sno-miolo'); if (m) m.innerHTML = snoMiolo();
+}
+function renderSnorder(){
+  const s = STATE.snorder;
+  if (!s.carregado) return `<div class="p-10 text-center text-ink-400">Carregando Snorders…</div>`;
+  return `
+  <div class="space-y-4 fade-in">
+    <div class="flex items-center justify-between gap-4 flex-wrap">
+      <div>
+        <h1 class="font-display font-bold text-2xl">Snorder</h1>
+        <div class="text-sm text-ink-400">Previsão de custos externos (Cachê, Produção, Mídia e Freela) por orçamento aprovado. Cada Snorder desconta do saldo da categoria. O PDF abre na janela de impressão do navegador: escolha “Salvar como PDF”.</div>
+      </div>
+      <button class="btn btn-primary text-sm" ${s.semTabela?'disabled style="opacity:.5;cursor:not-allowed"':''} onclick="abrirSnorderNova()">+ Nova Snorder</button>
+    </div>
+    ${s.semTabela ? `<div class="rounded-xl p-4 border border-yellow-500/40 bg-yellow-500/10 text-sm"><b>Módulo ainda não ativado no banco.</b> Falta rodar a migração <span class="font-mono">migrations/2026-11-27_snorder.sql</span> no Supabase. Depois disso, é só recarregar a página.</div>` : ''}
+    ${s.erro ? `<div class="rounded-xl p-4 border border-red-500/40 bg-red-500/10 text-sm">Não consegui carregar as Snorders: ${escapeHtml(s.erro)} <button class="underline ml-2" onclick="carregarSnorder()">tentar de novo</button></div>` : ''}
+    <div class="card p-3 flex items-center gap-2 flex-wrap">
+      <input id="sno-busca" class="input" style="max-width:320px" placeholder="Buscar por nº, fornecedor, cliente, projeto…" value="${escapeHtml(s.busca)}" oninput="snoFiltrar()" autocomplete="off">
+      <select id="sno-f-cat" class="input" style="max-width:170px" onchange="snoFiltrar()"><option value="">Todas as categorias</option>${Object.entries(SNO_CATS).map(([k,c])=>`<option value="${k}" ${s.cat===k?'selected':''}>${c.nome}</option>`).join('')}</select>
+      <select id="sno-f-status" class="input" style="max-width:170px" onchange="snoFiltrar()"><option value="Ativa" ${s.status==='Ativa'?'selected':''}>Só ativas</option><option value="Cancelada" ${s.status==='Cancelada'?'selected':''}>Só canceladas</option><option value="" ${s.status===''?'selected':''}>Todas</option></select>
+    </div>
+    <div id="sno-miolo" class="space-y-4">${snoMiolo()}</div>
+  </div>`;
+}
+
+// ---------- Nova Snorder ----------
+function snoOrcsAprovados(){
+  return (STATE.orcamentos||[]).filter(o => o.status === 'Aprovada')
+    .sort((a,b)=> String(a.cliente).localeCompare(String(b.cliente)) || String(a.projeto||'').localeCompare(String(b.projeto||'')));
+}
+function snoOptsOrc(filtro, atual){
+  const q = snoNorm(filtro).trim();
+  const lista = snoOrcsAprovados().filter(o => !q || q.split(/\s+/).every(p => snoNorm(`${o.id} ${o.cliente} ${o.projeto}`).includes(p)));
+  return `<option value="">— escolha o orçamento —</option>` + lista.map(o => `<option value="${escapeHtml(o.id)}" ${String(o.id)===String(atual)?'selected':''}>${escapeHtml(o.id)} · ${escapeHtml(o.cliente||'')}${o.projeto ? ' · ' + escapeHtml(o.projeto) : ''}</option>`).join('');
+}
+function abrirSnorderNova(){
+  const s = STATE.snorder;
+  if (s.semTabela){ alert('O módulo ainda não foi ativado no banco (falta rodar a migração do Snorder).'); return; }
+  const old = document.getElementById('modal-sno'); if (old) old.remove();
+  s.saldo = null; s.salvando = false;
+  const div = document.createElement('div'); div.id = 'modal-sno'; div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.dataset.cat = '';
+  div.innerHTML = `<div class="card w-full max-w-2xl max-h-[92vh] overflow-y-auto" onclick="event.stopPropagation()">
+    <div class="p-6 border-b border-ink-800 flex items-start justify-between gap-3">
+      <div><h3 class="font-bold text-lg">Nova Snorder</h3><div class="text-xs text-ink-400 mt-0.5">Previsão de custo externo debitada do saldo da categoria do orçamento aprovado.</div></div>
+      <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById('modal-sno').remove()">×</button>
+    </div>
+    <div id="sno-corpo" class="p-6 grid grid-cols-2 gap-3">
+      <div class="col-span-2"><label class="text-xs text-ink-400">Orçamento aprovado *</label>
+        <input id="sno-orc-busca" class="input mt-1 py-1.5 text-xs" placeholder="Filtrar por nº, cliente ou projeto…" autocomplete="off" oninput="snoFiltrarOrcs(this.value)">
+        <select id="sno-orc" class="input mt-1" onchange="snoOrcMudou()">${snoOptsOrc('', '')}</select></div>
+      <div class="col-span-2"><label class="text-xs text-ink-400">Categoria *</label>
+        <div id="sno-cats" class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-1">${snoTilesCats()}</div></div>
+      <div class="col-span-2"><label class="text-xs text-ink-400">Fornecedor *</label><input id="sno-forn" class="input mt-1" maxlength="160" placeholder="Nome do fornecedor" oninput="snoRecalc()" autocomplete="off"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Valor previsto *</label>
+        <input id="sno-valor" type="text" inputmode="decimal" class="input input-brl mt-1 text-right tabular-nums font-bold" data-brl-decimals="2" value="0" oninput="snoRecalc()"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
+      <div id="sno-painel" class="col-span-2 rounded-xl p-4 border border-ink-800 bg-white/5 text-sm"></div>
+      <div id="sno-erro" class="col-span-2 text-xs text-red-400 hidden"></div>
+    </div>
+    <div id="sno-rodape" class="p-6 border-t border-ink-800 flex items-center justify-end gap-3">
+      <button class="btn-ghost" onclick="document.getElementById('modal-sno').remove()">Cancelar</button>
+      <button id="sno-ok" class="btn-primary" disabled style="opacity:.5;cursor:not-allowed" onclick="salvarSnorder()">Salvar Snorder</button>
+    </div></div>`;
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  document.body.appendChild(div);
+  aplicarBRLEmTodos();
+  snoRecalc();
+  setTimeout(()=>document.getElementById('sno-orc-busca')?.focus(), 50);
+}
+function snoFiltrarOrcs(txt){
+  const sel = document.getElementById('sno-orc'); if (!sel) return;
+  const atual = sel.value;
+  sel.innerHTML = snoOptsOrc(txt, atual);
+  if (atual && !sel.value) snoOrcMudou();   // a seleção saiu da lista filtrada
+}
+function snoTilesCats(){
+  const modal = document.getElementById('modal-sno'); const cat = modal?.dataset.cat || '';
+  const sd = STATE.snorder.saldo;
+  return Object.entries(SNO_CATS).map(([k, c]) => {
+    const i = sd && !sd.carregando && !sd.erro ? sd.itens[k] : null;
+    const sem = i && snoCents(i.saldo) <= 0;
+    const sel = cat === k;
+    const sub = !sd ? '' : sd.carregando ? 'calculando…' : sd.erro ? '' : (i ? (sem ? (snoCents(i.previsto) <= 0 ? 'sem previsão no orçamento' : 'sem saldo') : `saldo ${snoFmt(i.saldo, STATE.pais)}`) : '');
+    return `<button type="button" class="text-left rounded-xl p-3 border transition ${sem?'opacity-50 cursor-not-allowed':'hover:brightness-110'}" ${sem?'disabled':''} style="border-color:${sel?c.cor:'var(--border-2)'};background:${sel?c.cor+'22':'transparent'};border-left:4px solid ${c.cor}" onclick="snoEscolherCat('${k}')">
+      <div class="font-semibold text-sm">${c.nome}</div><div class="text-[11px] text-ink-400 tabular-nums">${sub}</div></button>`;
+  }).join('');
+}
+function snoEscolherCat(k){
+  const m = document.getElementById('modal-sno'); if (!m) return;
+  m.dataset.cat = k;
+  const t = document.getElementById('sno-cats'); if (t) t.innerHTML = snoTilesCats();
+  snoRecalc();
+}
+async function snoOrcMudou(){
+  const s = STATE.snorder; const id = document.getElementById('sno-orc')?.value || '';
+  const m = document.getElementById('modal-sno'); if (!m) return;
+  const tok = (s._tokSaldo = (s._tokSaldo||0) + 1);
+  if (!id){ s.saldo = null; m.dataset.cat = ''; document.getElementById('sno-cats').innerHTML = snoTilesCats(); snoRecalc(); return; }
+  s.saldo = { orcId:id, carregando:true, erro:null, itens:{} };
+  document.getElementById('sno-cats').innerHTML = snoTilesCats(); snoRecalc();
+  try {
+    const r = await sb.rpc('snorder_saldo', { p_orcamento_id: id });
+    if (tok !== s._tokSaldo) return;           // o usuário já trocou de orçamento
+    if (r.error) throw r.error;
+    const itens = {}; (r.data||[]).forEach(x => { itens[x.categoria] = { previsto:Number(x.previsto), comprometido:Number(x.comprometido), saldo:Number(x.saldo) }; });
+    s.saldo = { orcId:id, carregando:false, erro:null, itens };
+    const cat = m.dataset.cat; if (cat && itens[cat] && snoCents(itens[cat].saldo) <= 0) m.dataset.cat = '';
+  } catch(e){
+    if (tok !== s._tokSaldo) return;
+    s.saldo = { orcId:id, carregando:false, erro:snoMsgErro(e), itens:{} };
+  }
+  const t = document.getElementById('sno-cats'); if (t) t.innerHTML = snoTilesCats();
+  snoRecalc();
+}
+// Painel de saldo + habilita/desabilita o botão. Só pré-valida: o banco confere de novo ao salvar.
+function snoRecalc(){
+  const m = document.getElementById('modal-sno'); if (!m) return;
+  const s = STATE.snorder; const painel = document.getElementById('sno-painel'); const btn = document.getElementById('sno-ok');
+  const cat = m.dataset.cat; const sd = s.saldo;
+  const valor = snoR2(document.getElementById('sno-valor')?.dataset.numericValue || 0);
+  const forn = (document.getElementById('sno-forn')?.value || '').trim();
+  const linha = (rot, val, cls) => `<div class="flex items-center justify-between gap-3 py-1"><span class="text-ink-400">${rot}</span><span class="tabular-nums font-semibold ${cls||''}">${val}</span></div>`;
+  let ok = false, html;
+  if (!sd) html = `<div class="text-ink-400">Escolha um orçamento aprovado para ver o saldo de cada categoria.</div>`;
+  else if (sd.carregando) html = `<div class="text-ink-400">Calculando saldo…</div>`;
+  else if (sd.erro) html = `<div class="text-red-400">${escapeHtml(sd.erro)}</div>`;
+  else if (!cat) html = `<div class="text-ink-400">Escolha a categoria da Snorder.</div>`;
+  else {
+    const i = sd.itens[cat]; const c = SNO_CATS[cat];
+    const depois = snoR2(i.saldo - valor); const estoura = snoCents(valor) > snoCents(i.saldo);
+    html = `<div class="text-[11px] uppercase tracking-widest text-ink-500 font-semibold mb-1">Saldo de ${c.nome}</div>
+      ${linha('Previsto no orçamento', snoFmt(i.previsto, STATE.pais))}
+      ${linha('Já usado em outras Snorders', snoFmt(i.comprometido, STATE.pais))}
+      ${linha('Saldo disponível', snoFmt(i.saldo, STATE.pais), 'text-white')}
+      ${linha('Esta Snorder', valor > 0 ? '− ' + snoFmt(valor, STATE.pais) : snoFmt(0, STATE.pais))}
+      <div class="border-t border-ink-800 mt-1 pt-1">${linha('Saldo depois de salvar', snoFmt(depois, STATE.pais), estoura ? 'text-red-400' : 'text-green-400')}</div>
+      ${estoura ? `<div class="text-red-400 text-xs mt-1">Valor acima do saldo disponível: reduza o valor para no máximo ${snoFmt(i.saldo, STATE.pais)}.</div>` : ''}`;
+    ok = valor > 0 && !estoura && forn.length > 0 && !s.salvando;
+  }
+  painel.innerHTML = html;
+  btn.disabled = !ok; btn.style.opacity = ok ? '' : '.5'; btn.style.cursor = ok ? '' : 'not-allowed';
+}
+async function salvarSnorder(){
+  const s = STATE.snorder; if (s.salvando) return;
+  const m = document.getElementById('modal-sno'); if (!m) return;
+  const erro = document.getElementById('sno-erro'); const mostrar = t => { erro.textContent = t; erro.classList.remove('hidden'); };
+  erro.classList.add('hidden');
+  const orcId = document.getElementById('sno-orc').value, cat = m.dataset.cat;
+  const forn = document.getElementById('sno-forn').value.trim();
+  const valor = snoR2(document.getElementById('sno-valor').dataset.numericValue || 0);
+  const obs = document.getElementById('sno-obs').value.trim();
+  const i = s.saldo?.itens?.[cat];
+  if (!orcId) return mostrar('Escolha o orçamento.');
+  if (!cat || !i) return mostrar('Escolha a categoria.');
+  if (!forn) return mostrar('Informe o fornecedor.');
+  if (!(valor > 0)) return mostrar('Informe um valor maior que zero.');
+  if (snoCents(valor) > snoCents(i.saldo)) return mostrar(`Valor acima do saldo disponível da categoria (${snoFmt(i.saldo, STATE.pais)}).`);
+  const btn = document.getElementById('sno-ok'); const rotulo = btn.textContent;
+  s.salvando = true; btn.disabled = true; btn.textContent = 'Salvando…';
+  try {
+    const r = await sb.rpc('snorder_criar', { p_orcamento_id: orcId, p_categoria: cat, p_fornecedor: forn, p_valor: valor, p_observacoes: obs || null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (!novo) throw new Error('O banco não devolveu a Snorder criada. Atualize a lista para conferir.');
+    if (novo.pais === STATE.pais) s.lista = [novo, ...s.lista.filter(x => x.id !== novo.id)];
+    s.salvando = false;
+    snoMostrarSucesso(novo);
+    snoRepintar();
+  } catch(e){
+    console.error(e);
+    s.salvando = false; btn.textContent = rotulo;
+    mostrar(snoMsgErro(e));
+    // saldo pode ter mudado (outra pessoa criou uma Snorder): recarrega o saldo mostrado
+    if (/saldo_insuficiente/.test(String(e?.message||''))) snoOrcMudou();
+    else snoRecalc();
+  }
+}
+function snoMostrarSucesso(x){
+  const c = SNO_CATS[x.categoria] || { nome:x.categoria };
+  document.getElementById('sno-corpo').innerHTML = `<div class="col-span-2 text-center py-4">
+      <div class="text-4xl mb-2">✅</div>
+      <div class="text-sm text-ink-400">Snorder criada</div>
+      <div class="font-mono font-bold text-2xl tracking-wide my-1">${escapeHtml(x.numero)}</div>
+      <div class="text-sm">${escapeHtml(x.fornecedor)} · ${escapeHtml(c.nome)} · <b class="tabular-nums">${snoFmt(x.valor, x.pais)}</b></div>
+      <div class="text-xs text-ink-400 mt-1">Saldo de ${escapeHtml(c.nome)} neste orçamento agora: <span class="tabular-nums">${snoFmt(x.saldo_depois, x.pais)}</span></div>
+    </div>`;
+  document.getElementById('sno-rodape').innerHTML = `<button class="btn-ghost" onclick="document.getElementById('modal-sno').remove()">Fechar</button><button class="btn-primary" onclick="snorderPDF('${x.id}')">📄 Gerar PDF</button>`;
+}
+
+// ---------- Cancelar (devolve o saldo; nada é excluído) ----------
+function abrirSnorderCancelar(id){
+  const x = STATE.snorder.lista.find(y => y.id === id); if (!x) return;
+  const old = document.getElementById('modal-sno-canc'); if (old) old.remove();
+  const div = document.createElement('div'); div.id = 'modal-sno-canc'; div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.innerHTML = `<div class="card w-full max-w-md" onclick="event.stopPropagation()">
+    <div class="p-6 border-b border-ink-800"><h3 class="font-bold text-lg">Cancelar ${escapeHtml(x.numero)}?</h3>
+      <div class="text-xs text-ink-400 mt-1">${escapeHtml(x.fornecedor)} · ${snoFmt(x.valor, x.pais)}. O valor volta para o saldo de ${escapeHtml((SNO_CATS[x.categoria]||{}).nome||x.categoria)} do orçamento ${escapeHtml(x.orcamento_id)}. O número não é reaproveitado e a Snorder continua no histórico como Cancelada.</div></div>
+    <div class="p-6 space-y-2"><label class="text-xs text-ink-400">Motivo do cancelamento *</label><textarea id="sno-motivo" rows="3" maxlength="300" class="input" placeholder="Ex.: fornecedor trocado"></textarea>
+      <div id="sno-canc-erro" class="text-xs text-red-400 hidden"></div></div>
+    <div class="p-6 border-t border-ink-800 flex items-center justify-end gap-3"><button class="btn-ghost" onclick="document.getElementById('modal-sno-canc').remove()">Voltar</button><button id="sno-canc-ok" class="btn-primary" onclick="confirmarCancelarSnorder('${x.id}')">Cancelar Snorder</button></div></div>`;
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  document.body.appendChild(div);
+  setTimeout(()=>document.getElementById('sno-motivo')?.focus(), 50);
+}
+async function confirmarCancelarSnorder(id){
+  const erro = document.getElementById('sno-canc-erro'); const btn = document.getElementById('sno-canc-ok');
+  const motivo = (document.getElementById('sno-motivo')?.value || '').trim();
+  if (!motivo){ erro.textContent = 'Informe o motivo do cancelamento.'; erro.classList.remove('hidden'); return; }
+  btn.disabled = true; btn.textContent = 'Cancelando…'; erro.classList.add('hidden');
+  try {
+    const r = await sb.rpc('snorder_cancelar', { p_id: id, p_motivo: motivo });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    const s = STATE.snorder; s.lista = s.lista.map(x => x.id === id ? (novo || x) : x);
+    document.getElementById('modal-sno-canc')?.remove();
+    snoRepintar();
+  } catch(e){
+    console.error(e); btn.disabled = false; btn.textContent = 'Cancelar Snorder';
+    erro.textContent = snoMsgErro(e); erro.classList.remove('hidden');
+  }
+}
+
+// ---------- PDF ----------
+// O app não tem biblioteca de PDF (a Carta também usa a impressão do navegador). Monta uma página A4
+// própria num iframe oculto, espera a fonte da assinatura carregar e abre a impressão ("Salvar como PDF").
+function snoHtmlPdf(x){
+  const c = SNO_CATS[x.categoria] || { nome:x.categoria, cor:'#111111' };
+  const cancelada = x.status === 'Cancelada';
+  const tz = x.pais === 'PT' ? 'Lisboa' : 'Brasília';
+  const linha = (rot, val, extra) => `<tr><th>${rot}</th><td${extra?` class="${extra}"`:''}>${val}</td></tr>`;
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHtml(x.numero)}</title>
+<style>
+@font-face{font-family:'Great Vibes';font-style:normal;font-weight:400;font-display:block;src:url(data:font/woff2;base64,${SNO_FONT_B64}) format('woff2');}
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff;color:#111;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pag{width:210mm;height:296mm;padding:16mm 18mm 14mm;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.topo{display:flex;align-items:center;justify-content:space-between;padding-bottom:7mm;border-bottom:1.2mm solid #4F12E0}
+.topo svg{width:62mm;height:auto;display:block}
+.rot{font-size:9pt;letter-spacing:.28em;text-transform:uppercase;color:#4F12E0;font-weight:700;text-align:right}
+.num{font-size:21pt;font-weight:800;letter-spacing:.04em;text-align:right;margin-top:1mm}
+h1{font-size:13pt;letter-spacing:.2em;text-transform:uppercase;margin:11mm 0 5mm;font-weight:800}
+table{width:100%;border-collapse:collapse}
+th{width:44mm;text-align:left;font-size:8.5pt;text-transform:uppercase;letter-spacing:.12em;color:#666;font-weight:700;padding:3.6mm 0;border-bottom:.25mm solid #ddd;vertical-align:top}
+td{font-size:12pt;padding:3.4mm 0;border-bottom:.25mm solid #ddd;font-weight:600;vertical-align:top}
+td.valor{font-size:19pt;font-weight:800}
+td.obs{font-weight:400;white-space:pre-line}
+.cat{display:inline-block;padding:1mm 3.4mm;border-radius:10mm;background:#F0D20A;color:#111;font-size:10.5pt;font-weight:800}
+.canc{margin-top:8mm;border:.5mm solid #C62828;color:#C62828;border-radius:2mm;padding:4mm 5mm;font-size:10pt}
+.canc b{letter-spacing:.2em;text-transform:uppercase;font-size:11pt}
+.sel{position:absolute;right:22mm;bottom:96mm;transform:rotate(-12deg);border:1.2mm solid #C62828;color:#C62828;font-size:30pt;font-weight:900;letter-spacing:.16em;padding:2mm 8mm;border-radius:3mm;opacity:.55}
+.ass{margin-top:auto;padding-top:10mm}
+.ass .rotulo{font-size:8.5pt;text-transform:uppercase;letter-spacing:.12em;color:#666;font-weight:700}
+.ass .nome{font-family:'Great Vibes','Snell Roundhand','Brush Script MT',cursive;font-size:38pt;line-height:1.15;margin-top:2mm;color:#111;min-height:16mm}
+.ass .linha{border-top:.3mm solid #111;width:92mm;margin-top:1mm}
+.ass .quem{font-size:10pt;font-weight:700;margin-top:1.6mm}
+.ass .quando{font-size:9pt;color:#555;margin-top:.6mm}
+.rodape{margin-top:9mm;padding-top:3mm;border-top:.25mm solid #ddd;font-size:7.5pt;color:#888;display:flex;justify-content:space-between}
+</style></head><body><div class="pag">
+  <div class="topo"><div>${SNO_LOGO_SVG}</div><div><div class="rot">Snorder nº</div><div class="num">${escapeHtml(x.numero)}</div></div></div>
+  <h1>Previsão de custo externo</h1>
+  <table>
+    ${linha('Fornecedor', escapeHtml(x.fornecedor))}
+    ${linha('Cliente', escapeHtml(x.cliente||'—'))}
+    ${linha('Orçamento', `nº ${escapeHtml(x.orcamento_id)}${x.projeto ? ' — ' + escapeHtml(x.projeto) : ''}`)}
+    ${linha('Categoria de custo', `<span class="cat">${escapeHtml(c.nome)}</span>`)}
+    ${linha('Valor previsto', escapeHtml(snoFmt(x.valor, x.pais)), 'valor')}
+    ${x.observacoes ? linha('Observações', escapeHtml(x.observacoes), 'obs') : ''}
+  </table>
+  ${cancelada ? `<div class="sel">CANCELADA</div><div class="canc"><b>Snorder cancelada</b><br>${escapeHtml(snoDataHora(x.cancelado_em, x.pais))} (horário de ${tz}) por ${escapeHtml(x.cancelado_por_nome||'')}.<br>Motivo: ${escapeHtml(x.motivo_cancelamento||'—')}</div>` : ''}
+  <div class="ass">
+    <div class="rotulo">Emitida por</div>
+    <div class="nome">${escapeHtml(x.criado_por_nome||'')}</div>
+    <div class="linha"></div>
+    <div class="quem">${escapeHtml(x.criado_por_nome||'')}</div>
+    <div class="quando">${escapeHtml(snoDataHora(x.criado_em, x.pais))} (horário de ${tz})</div>
+  </div>
+  <div class="rodape"><span>Snack · Snorder ${escapeHtml(x.numero)}</span><span>Documento gerado pela plataforma Snack Orçamentos</span></div>
+</div></body></html>`;
+}
+function snorderPDF(id){
+  const x = STATE.snorder.lista.find(y => y.id === id); if (!x) return;
+  const html = snoHtmlPdf(x);
+  const antigo = document.getElementById('sno-print-frame'); if (antigo) antigo.remove();
+  const f = document.createElement('iframe'); f.id = 'sno-print-frame';
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+  const tituloAntes = document.title;
+  f.onload = async () => {
+    try { await f.contentWindow.document.fonts.ready; } catch(e){}
+    setTimeout(() => {
+      try {
+        document.title = x.numero;                       // nome sugerido do arquivo: SNO-2026-0001
+        f.contentWindow.addEventListener('afterprint', () => { document.title = tituloAntes; });
+        f.contentWindow.focus(); f.contentWindow.print();
+      } catch(e){ document.title = tituloAntes; alert('Não consegui abrir a impressão do PDF: ' + (e.message||e)); }
+      setTimeout(() => { document.title = tituloAntes; }, 60000);
+    }, 200);
+  };
+  f.srcdoc = html;
+  document.body.appendChild(f);
+}
 
 /* =============================================================
    MÓDULO SNACKSTUDIOS — agenda dos estúdios A, B e C
