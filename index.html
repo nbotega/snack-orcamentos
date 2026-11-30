@@ -547,6 +547,7 @@ function mapearOrcamentos(rows, squadByOrc){
       frilas: x.frilas || [],
       producao_itens: x.producao_itens || [],
       caches_itens: x.caches_itens || [],
+      created_at: x.created_at || null,
       custos_mensais: !!x.custos_mensais,
       observacoes: x.observacoes || '',
       vendedor: x.vendedor || '',
@@ -2548,12 +2549,66 @@ function renderVolumetriaBloco(orc){
    SUB-ITENS DETALHADOS de Cachês e Produção
 ============================================================= */
 const CATEGORIAS_PRODUCAO = ['Catering', 'Cenário', 'Viagem', 'Operador Som/Vídeo', 'Verba alimentação', 'Verba produção', 'Aluguel equipamento', 'Transporte', 'Hospedagem', 'Locação', 'Vestuário/Maquiagem'];
+/* Produção detalhada — Categoria + Item (planilha "Producao Detalhada.xlsx", colunas A e B).
+   Vale só para orçamentos criados a partir de PRODUCAO_ITEM_DESDE. Cada linha nova é gravada com v:2 e o campo "item"
+   (dentro do JSON producao_itens, sem coluna nova). Linhas antigas (sem v:2) continuam com a lista antiga (CATEGORIAS_PRODUCAO), sem Item. */
+const PRODUCAO_ITEM_DESDE = '2026-11-30T20:00:00Z'; // orçamentos criados antes disso (created_at) seguem no formato antigo
+const PRODUCAO_CATEGORIAS_ITENS = [
+  ["Alimentação", ["Catering", "Alimentação Pré Light", "Alimentação VT", "Alimentação Diária"]],
+  ["Verbas", ["Verba de Objetos", "Verba de Produção", "Verba de Figurino", "Verba de Arte", "Verba de Alimentos", "Verba de Locação"]],
+  ["Logística", ["Transporte App", "Transporte App Influenciadores", "Transporte Van", "Carro Executivo", "Carro Executivo Blindado", "Frete/ Caminhão", "Passagem", "Hospedagem", "Despesas com Hotel", "Perdiem"]],
+  ["Áudio", ["Trilha Composta", "Trilha Branca", "Sonoplastia/ Mixagem"]],
+  ["Elenco", ["Locutor/ Dublador", "Ator/Atriz", "Figuração", "Modelo de Mão"]],
+  ["Edição", ["Correção de cor", "Pack Gráfico"]],
+  ["Arte", ["Equipe Produção", "Direção de Arte", "Equipe de Arte", "Projeto Cenográfico", "Cenografia"]],
+  ["Equipe de Captação", ["Dir Fotografia", "Op. de Câmera", "Assist de Câmera", "Op. de Áudio", "Assist de Áudio", "Gaffer", "Assistente de Gaffer", "Logger", "Contra -Regra", "Operador de Streaming", "Equipe de Transmissão", "Videomaker", "Fotógrafo"]],
+  ["Equipamentos", ["Kit de Luz", "Kit de Áudio", "Kit de Câmera", "Kit Monitoração", "Maquinária", "Estrutura de Transmissão", "Infraestrutura", "Drone", "TP + Operador", "Gerador", "Link Dedicado", "Rádios", "Equipamentos"]],
+  ["Produção Geral", ["Produtora Terceira", "Produção Press Kit", "Envio PK Local", "Envio PK Nacional", "Envio PK Internacional", "Seguro Produção", "Seguro Viagem", "Autorizações e Taxas", "EPIs"]],
+  ["Fornecedor", ["Make/ Hair", "Figurinista/Stylist", "Camareira", "Manicure", "Limpeza", "Carregadores", "Bombeiro", "Segurança", "Ambulância"]]
+];
 const CATEGORIAS_CACHES = ['Talento principal', 'Talento coadjuvante', 'Voz', 'Figurante', 'Cessão de imagem', 'Cessão de direitos'];
 
 const LABELS_CUSTO = {
   caches: { titulo: 'Cachês detalhados', categorias: CATEGORIAS_CACHES, datalistId: 'cats-caches', placeholderDesc: 'Nome do talento ou descrição' },
   producao: { titulo: 'Produção detalhada', categorias: CATEGORIAS_PRODUCAO, datalistId: 'cats-producao', placeholderDesc: 'Descrição opcional' }
 };
+
+function itensDaCategoriaProducao(cat){
+  const e = PRODUCAO_CATEGORIAS_ITENS.find(x=>x[0]===cat);
+  return e ? e[1] : [];
+}
+
+// Formato (novo = Categoria + Item) que vale para NOVAS linhas de Produção detalhada deste orçamento.
+// Já tem linhas: segue o formato da última (antigo continua antigo). Sem linhas: novo se o orçamento ainda não foi salvo
+// ou foi criado a partir de PRODUCAO_ITEM_DESDE.
+function producaoFormatoNovo(orc){
+  const its = (orc && orc.producao_itens) || [];
+  if (its.length) return its[its.length-1].v === 2;
+  if (!orc || !orc.created_at) return true;
+  const t = Date.parse(orc.created_at);
+  return isNaN(t) ? false : t >= Date.parse(PRODUCAO_ITEM_DESDE);
+}
+
+function novoItemCusto(tipo, valor){
+  const it = { categoria: '', descricao: '', valor: valor||0 };
+  if (tipo === 'producao' && producaoFormatoNovo(CURRENT_ORC)){ it.v = 2; it.item = ''; }
+  return it;
+}
+
+function optionsProducao(lista, atual, vazio){
+  const l = lista.slice();
+  if (atual && !l.includes(atual)) l.unshift(atual); // nunca perde um valor já gravado
+  return `<option value="">${vazio}</option>` + l.map(c=>`<option value="${escapeHtml(c)}"${c===atual?' selected':''}>${escapeHtml(c)}</option>`).join('');
+}
+
+function alterarCategoriaProducao(idx, cat){
+  const it = (CURRENT_ORC.producao_itens||[])[idx];
+  if (!it) return;
+  it.categoria = cat;
+  if (!itensDaCategoriaProducao(cat).includes(it.item)) it.item = ''; // Item depende da Categoria
+  const sel = document.getElementById('prod-item-'+idx);
+  if (sel){ sel.innerHTML = optionsProducao(itensDaCategoriaProducao(cat), it.item||'', 'Item'); sel.disabled = !cat; }
+}
 
 function renderDetalheCustos(orc, tipo){
   const itens = orc[tipo+'_itens'] || [];
@@ -2581,7 +2636,12 @@ function renderDetalheCustos(orc, tipo){
       <div class="space-y-2">
         ${itens.map((it, i)=>`
           <div class="bg-ink-900 rounded-lg flex items-center gap-2 px-3 py-2">
+            ${(tipo === 'producao' && it.v === 2) ? `
+            <select class="input flex-1 min-w-0 text-sm py-1.5" title="Categoria" onchange="alterarCategoriaProducao(${i}, this.value)">${optionsProducao(PRODUCAO_CATEGORIAS_ITENS.map(x=>x[0]), it.categoria||'', 'Categoria')}</select>
+            <select id="prod-item-${i}" class="input flex-1 min-w-0 text-sm py-1.5" title="Item" ${it.categoria ? '' : 'disabled'} onchange="alterarItemCusto('${tipo}', ${i}, 'item', this.value)">${optionsProducao(itensDaCategoriaProducao(it.categoria), it.item||'', 'Item')}</select>
+            ` : `
             <input type="text" list="${cfg.datalistId}" value="${(it.categoria||'').replace(/"/g,'&quot;')}" class="input flex-1 text-sm py-1.5" placeholder="Categoria" oninput="alterarItemCusto('${tipo}', ${i}, 'categoria', this.value)">
+            `}
             <input type="text" value="${(it.descricao||'').replace(/"/g,'&quot;')}" class="input flex-1 text-sm py-1.5" placeholder="${cfg.placeholderDesc}" oninput="alterarItemCusto('${tipo}', ${i}, 'descricao', this.value)">
             <div class="flex items-center gap-1.5">
               <span class="text-xs text-ink-400">${moedaAtual().simbolo}</span>
@@ -2617,7 +2677,7 @@ function abrirDetalheCustos(tipo){
   if (!CURRENT_ORC[tipo+'_itens']) CURRENT_ORC[tipo+'_itens'] = [];
   if (CURRENT_ORC[tipo+'_itens'].length === 0){
     const valorAtual = Number(CURRENT_ORC[tipo])||0;
-    CURRENT_ORC[tipo+'_itens'].push({ categoria: '', descricao: '', valor: valorAtual });
+    CURRENT_ORC[tipo+'_itens'].push(novoItemCusto(tipo, valorAtual));
   }
   rerenderFormCustosDiretos();
 }
@@ -2631,7 +2691,7 @@ function fecharDetalheCustos(tipo){
 
 function addItemCusto(tipo){
   if (!CURRENT_ORC[tipo+'_itens']) CURRENT_ORC[tipo+'_itens'] = [];
-  CURRENT_ORC[tipo+'_itens'].push({ categoria: '', descricao: '', valor: 0 });
+  CURRENT_ORC[tipo+'_itens'].push(novoItemCusto(tipo, 0));
   recalcTotalCusto(tipo);
   rerenderFormCustosDiretos();
 }
@@ -3420,6 +3480,7 @@ async function duplicarOrcamento(idOrigem, opts){
   copia.data_inicio = hoje();
   copia.status = 'Rascunho';
   copia.projeto = (copia.projeto || '') + ' (cópia)';
+  copia.created_at = null; // a cópia é um orçamento novo; as linhas já detalhadas continuam como na origem
 
   STATE.orcamentos.push(copia);
   STATE.nextId = max + 2;
