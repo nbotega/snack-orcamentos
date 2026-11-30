@@ -9840,7 +9840,7 @@ function snoHtmlPdf(x){
 @page{size:A4;margin:0}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:#fff;color:#111;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.pag{width:210mm;height:296mm;padding:16mm 18mm 14mm;display:flex;flex-direction:column;position:relative;overflow:hidden}
+.pag{width:auto;max-width:210mm;min-height:240mm;padding:16mm 18mm 14mm;display:flex;flex-direction:column;position:relative}
 .topo{display:flex;align-items:center;justify-content:space-between;padding-bottom:7mm;border-bottom:1.2mm solid #4F12E0}
 .topo svg{width:62mm;height:auto;display:block}
 .rot{font-size:9pt;letter-spacing:.28em;text-transform:uppercase;color:#4F12E0;font-weight:700;text-align:right}
@@ -9852,10 +9852,10 @@ td{font-size:12pt;padding:3.4mm 0;border-bottom:.25mm solid #ddd;font-weight:600
 td.valor{font-size:19pt;font-weight:800}
 td.obs{font-weight:400;white-space:pre-line}
 .cat{display:inline-block;padding:1mm 3.4mm;border-radius:10mm;background:#F0D20A;color:#111;font-size:10.5pt;font-weight:800}
-.canc{margin-top:8mm;border:.5mm solid #C62828;color:#C62828;border-radius:2mm;padding:4mm 5mm;font-size:10pt}
+.canc{position:relative;margin-top:8mm;border:.5mm solid #C62828;color:#C62828;border-radius:2mm;padding:4mm 70mm 4mm 5mm;font-size:10pt}
 .canc b{letter-spacing:.2em;text-transform:uppercase;font-size:11pt}
-.sel{position:absolute;right:22mm;bottom:96mm;transform:rotate(-12deg);border:1.2mm solid #C62828;color:#C62828;font-size:30pt;font-weight:900;letter-spacing:.16em;padding:2mm 8mm;border-radius:3mm;opacity:.55}
-.ass{margin-top:auto;padding-top:10mm}
+.sel{position:absolute;right:5mm;top:50%;margin-top:-6mm;transform:rotate(-8deg);border:.8mm solid #C62828;color:#C62828;font-size:18pt;font-weight:900;letter-spacing:.12em;padding:1mm 5mm;border-radius:2mm;opacity:.6}
+.ass{margin-top:auto;padding-top:10mm;break-inside:avoid;page-break-inside:avoid}
 .ass .rotulo{font-size:8.5pt;text-transform:uppercase;letter-spacing:.12em;color:#666;font-weight:700}
 .ass .nome{font-family:'Great Vibes','Snell Roundhand','Brush Script MT',cursive;font-size:19pt;line-height:1.15;margin-top:2mm;color:#111;min-height:8mm}
 .ass .linha{border-top:.3mm solid #111;width:92mm;margin-top:1mm}
@@ -9873,7 +9873,7 @@ td.obs{font-weight:400;white-space:pre-line}
     ${linha('Valor previsto', escapeHtml(snoFmt(x.valor, x.pais)), 'valor')}
     ${x.observacoes ? linha('Observações', escapeHtml(x.observacoes), 'obs') : ''}
   </table>
-  ${cancelada ? `<div class="sel">CANCELADA</div><div class="canc"><b>Snorder cancelada</b><br>${escapeHtml(snoDataHora(x.cancelado_em, x.pais))} (horário de ${tz}) por ${escapeHtml(x.cancelado_por_nome||'')}.<br>Motivo: ${escapeHtml(x.motivo_cancelamento||'—')}</div>` : ''}
+  ${cancelada ? `<div class="canc"><div class="sel">CANCELADA</div><b>Snorder cancelada</b><br>${escapeHtml(snoDataHora(x.cancelado_em, x.pais))} (horário de ${tz}) por ${escapeHtml(x.cancelado_por_nome||'')}.<br>Motivo: ${escapeHtml(x.motivo_cancelamento||'—')}</div>` : ''}
   <div class="ass">
     <div class="rotulo">Emitida por</div>
     <div class="nome">${escapeHtml(x.criado_por_nome||'')}</div>
