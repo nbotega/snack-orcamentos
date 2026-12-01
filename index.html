@@ -2479,12 +2479,31 @@ const PLATAFORMAS = [
     itens:[ ['threads_posts','Posts'] ] },
 ];
 
+/* Relatórios & Planejamento: [chave, rótulo na tela do orçamento, rótulo na Carta Cliente] */
+const VOL_RELATORIOS = [
+  ['sentimento','Sentimento','Relatório de Sentimento'],
+  ['midia','Mídia','Relatório de Mídia'],
+  ['performance','Performance','Relatório de Performance'],
+  ['dashboard_integrado','Dashboard Integrado','Dashboard Integrado'],
+  ['plano_editorial','Plano editorial','Plano Editorial'],
+  ['planejamento_campanha','Planejamento de campanha','Planejamento de Campanha'],
+];
+/* Os 3 grupos da Volumetria (tela do orçamento e Carta Cliente). Mapeamento dos campos de orc.volumetria:
+     Posts Originais (por plataforma) ← posts_originais.* (13 campos, ver PLATAFORMAS)
+     Reposts                          ← reposts  +  responding (Responding não é post original nem relatório: fica junto de Reposts)
+     Relatórios & Planejamento        ← relatorios.* (6 campos, ver VOL_RELATORIOS) */
+const VOL_GRUPOS = [
+  { id:'posts', nome:'Posts Originais' },
+  { id:'reposts', nome:'Reposts' },
+  { id:'relatorios', nome:'Relatórios & Planejamento' },
+];
+
 function renderVolumetriaBloco(orc){
   return `
     <!-- 1. POSTS ORIGINAIS -->
     <div class="mb-4">
       <div class="flex items-center justify-between mb-3">
-        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">1 · Posts Originais por plataforma</div>
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">1 · Posts Originais (por plataforma)</div>
         <div class="text-xs text-ink-400">Subtotal: <span id="vol-total-posts" class="font-bold text-white">${totalVolumetria(orc).posts_originais.toLocaleString('pt-BR')}</span></div>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2508,17 +2527,18 @@ function renderVolumetriaBloco(orc){
       </div>
     </div>
 
-    <!-- 2. REPOSTS + 3. RESPONDING -->
+    <!-- 2. REPOSTS (inclui Responding) -->
+    <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-3">2 · Reposts</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
       <div class="rounded-xl p-4 border border-ink-700 bg-ink-900">
-        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2">2 · Reposts</div>
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2">Reposts</div>
         <div class="flex items-center gap-3">
           <input type="number" min="0" step="1" value="${getVol(orc,'reposts')}" class="input flex-1 text-2xl font-display font-bold tabular-nums text-center py-2" oninput="setVol('reposts', this.value)">
           <span class="text-xs text-ink-400">conteúdos repostados</span>
         </div>
       </div>
       <div class="rounded-xl p-4 border border-ink-700 bg-ink-900">
-        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2">3 · Responding</div>
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2">Responding</div>
         <div class="flex items-center gap-3">
           <input type="number" min="0" step="1" value="${getVol(orc,'responding')}" class="input flex-1 text-2xl font-display font-bold tabular-nums text-center py-2" oninput="setVol('responding', this.value)">
           <span class="text-xs text-ink-400">respostas / interações</span>
@@ -2526,18 +2546,11 @@ function renderVolumetriaBloco(orc){
       </div>
     </div>
 
-    <!-- 4. RELATÓRIOS & PLANEJAMENTO -->
+    <!-- 3. RELATÓRIOS & PLANEJAMENTO -->
     <div class="rounded-xl p-4 border border-ink-700 bg-ink-900">
-      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-3">4 · Relatórios & Planejamento</div>
+      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-3">3 · Relatórios & Planejamento</div>
       <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-        ${[
-          ['sentimento','Sentimento'],
-          ['midia','Mídia'],
-          ['performance','Performance'],
-          ['dashboard_integrado','Dashboard Integrado'],
-          ['plano_editorial','Plano editorial'],
-          ['planejamento_campanha','Planejamento de campanha'],
-        ].map(([k,label])=>{
+        ${VOL_RELATORIOS.map(([k,label])=>{
           const v = getVol(orc, 'relatorios.'+k);
           return `<div class="flex items-center justify-between gap-2">
             <span class="text-sm text-ink-200 flex-1 min-w-0 truncate" title="${label}">${label}</span>
@@ -3967,6 +3980,113 @@ async function resetarSubCarta(id, pai){
   await cartaMutar(id, ovr=>{ if (ovr.subitens) delete ovr.subitens[pai]; });
 }
 
+/* ---- Escopo / Volumetria na Carta Cliente (seção 2 · Descrição dos Serviços) ----
+   Lista os itens PREENCHIDOS (> 0) de orc.volumetria em 3 grupos (VOL_GRUPOS). Guarda a edição em
+   orcamentos.carta_overrides.escopo (jsonb existente, chave nova e opcional):
+     escopo: [ { id, g:'posts'|'reposts'|'relatorios', plat (só em posts), nome, qtd } ]
+   Sem a chave = lista derivada do orçamento (itens zerados não entram). Na primeira edição a lista derivada é copiada
+   para a chave (snapshot editável); "restaurar do orçamento" apaga a chave. Nada altera orc.volumetria. */
+const CARTA_ESCOPO_GRUPOS = ['posts', 'reposts', 'relatorios'];
+
+function cartaEscopoDerivado(orc){
+  const vol = orc.volumetria || {};
+  const po = vol.posts_originais || {};
+  const rel = vol.relatorios || {};
+  const out = [];
+  PLATAFORMAS.forEach(pl=>pl.itens.forEach(([k,label])=>{
+    const q = Number(po[k]) || 0;
+    if (q > 0) out.push({ id:k, g:'posts', plat:pl.nome, nome:label, qtd:q });
+  }));
+  if ((Number(vol.reposts)||0) > 0) out.push({ id:'reposts', g:'reposts', nome:'Conteúdos repostados', qtd:Number(vol.reposts) });
+  if ((Number(vol.responding)||0) > 0) out.push({ id:'responding', g:'reposts', nome:'Responding (interações)', qtd:Number(vol.responding) });
+  VOL_RELATORIOS.forEach(([k,,label])=>{
+    const q = Number(rel[k]) || 0;
+    if (q > 0) out.push({ id:'rel_'+k, g:'relatorios', nome:label, qtd:q });
+  });
+  return out;
+}
+function cartaEscopoEditado(orc){
+  return Array.isArray((orc.carta_overrides || {}).escopo);
+}
+function cartaEscopoLista(orc){
+  const e = (orc.carta_overrides || {}).escopo;
+  if (Array.isArray(e)) return e.filter(x=>x && typeof x === 'object')
+    .map(x=>CARTA_ESCOPO_GRUPOS.includes(x.g) ? x : { ...x, g:'posts' });
+  return cartaEscopoDerivado(orc);
+}
+// Itens de um grupo; no grupo Posts, agrupados por plataforma (na ordem de aparição)
+function cartaEscopoGrupo(orc, g){
+  return cartaEscopoLista(orc).filter(x=>x.g === g);
+}
+function cartaEscopoPlataformas(itens){
+  const m = [];
+  itens.forEach(x=>{ const p = String(x.plat || 'Outras plataformas'); let e = m.find(y=>y.plat === p); if (!e) m.push(e = { plat:p, itens:[] }); e.itens.push(x); });
+  return m;
+}
+// Só o que sai no PDF / "Copiar texto": itens com quantidade > 0
+function cartaEscopoVisiveis(orc, g){
+  return cartaEscopoGrupo(orc, g).filter(x=>(Number(x.qtd)||0) > 0);
+}
+// Texto padrão da introdução; ovr.intro igual ao padrão ANTIGO (clique sem edição) não conta como edição do usuário
+const CARTA_INTRO_PADRAO = 'Essa proposta refere-se ao escopo apresentado abaixo:';
+function cartaIntroPadraoAntigo(cliente){
+  return `A Snack atua como time dedicado de criação e produção pra ${cliente}, com squad organizado em áreas complementares. Tudo integrado, sem custos abertos por função — você contrata o output, não o tempo.`;
+}
+function cartaIntroOverride(orc){
+  const t = (orc.carta_overrides || {}).intro;
+  if (!t || typeof t !== 'string') return null;
+  const norm = x => String(x).replace(/\s+/g,' ').trim();
+  return norm(t) === norm(cartaIntroPadraoAntigo(orc.cliente)) ? null : t;
+}
+function cartaIntroTexto(orc){
+  return cartaIntroOverride(orc) || orc.carta_ia?.introducao || CARTA_INTRO_PADRAO;
+}
+
+async function addEscopoCarta(id, g, plat){
+  if (!CARTA_ESCOPO_GRUPOS.includes(g)) return;
+  await cartaMutar(id, (ovr, orc)=>{
+    if (!Array.isArray(ovr.escopo)) ovr.escopo = cartaEscopoDerivado(orc).map(x=>({ ...x }));
+    const novo = { id: cartaNovoId('e'), g, nome:'Novo item', qtd:1 };
+    if (g === 'posts') novo.plat = String(plat || 'Nova plataforma');
+    ovr.escopo.push(novo);
+  });
+}
+async function editarEscopoCarta(id, eid, campo, texto){
+  const orc = STATE.orcamentos.find(o=>o.id===id); if (!orc) return;
+  const atual = cartaEscopoLista(orc).find(x=>x.id===eid); if (!atual) return;
+  let novo;
+  if (campo === 'qtd'){
+    const limpo = String(texto||'').replace(/[\s.]/g,'');
+    if (!/^\d+$/.test(limpo)){ alert('Quantidade inválida. Use um número inteiro (0 ou mais).'); navigate('carta', { id }); return; }
+    novo = parseInt(limpo, 10);
+    if (novo === (Number(atual.qtd)||0)) return;
+  } else {
+    novo = String(texto||'').trim() || 'Item';
+    if (novo === atual.nome) return;
+  }
+  await cartaMutar(id, (ovr, o)=>{
+    if (!Array.isArray(ovr.escopo)) ovr.escopo = cartaEscopoDerivado(o).map(x=>({ ...x }));
+    const x = ovr.escopo.find(x=>x && x.id===eid); if (x) x[campo === 'qtd' ? 'qtd' : 'nome'] = novo;
+  });
+}
+async function removerEscopoCarta(id, eid){
+  await cartaMutar(id, (ovr, o)=>{
+    if (!Array.isArray(ovr.escopo)) ovr.escopo = cartaEscopoDerivado(o).map(x=>({ ...x }));
+    ovr.escopo = ovr.escopo.filter(x=>!(x && x.id===eid));
+  });
+}
+async function renomearPlatEscopoCarta(id, antigo, texto){
+  const t = String(texto||'').trim() || antigo;
+  if (t === antigo) return;
+  await cartaMutar(id, (ovr, o)=>{
+    if (!Array.isArray(ovr.escopo)) ovr.escopo = cartaEscopoDerivado(o).map(x=>({ ...x }));
+    ovr.escopo.forEach(x=>{ if (x && x.g === 'posts' && String(x.plat || 'Outras plataformas') === antigo) x.plat = t; });
+  });
+}
+async function resetarEscopoCarta(id){
+  await cartaMutar(id, ovr=>{ delete ovr.escopo; });
+}
+
 function renderCarta(ctx){
   const orc = STATE.orcamentos.find(o=>o.id===ctx?.id);
   if (!orc) return `<div class="card p-8 text-center text-ink-400">Orçamento não encontrado.</div>`;
@@ -3986,7 +4106,8 @@ function renderCarta(ctx){
   // hasOverrides ignora 'mostrarAlocacao' (é configuração de display, não edição de conteúdo)
   const temComposicaoEditada = !!((ovr.rotulos && Object.keys(ovr.rotulos).length) || (ovr.ocultos && Object.keys(ovr.ocultos).length)
     || cartaExtras(orc).length || (ovr.subitens && Object.keys(ovr.subitens).length));
-  const hasOverrides = !!(ovr.intro || (ovr.sinopses && Object.keys(ovr.sinopses).length) || (ovr.vals && Object.keys(ovr.vals).length) || temComposicaoEditada);
+  const temEscopoEditado = cartaEscopoEditado(orc);
+  const hasOverrides = !!(cartaIntroOverride(orc) || temEscopoEditado || (ovr.sinopses && Object.keys(ovr.sinopses).length) || (ovr.vals && Object.keys(ovr.vals).length) || temComposicaoEditada);
 
   // Helpers de edição
   const editVal = (campo, val) => `<span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" onblur="editarValorCarta(this.dataset.id, this.dataset.campo, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(val)}</span>`;
@@ -4075,32 +4196,47 @@ function renderCarta(ctx){
   // Ordem alfabética — sem mais bloco especial de HEADS
   const ordemAreas = Object.keys(areasAlocadas).sort();
 
-  // Volumetria — agrupa por plataforma só itens > 0
-  const vol = orc.volumetria || {};
-  const po = vol.posts_originais || {};
-  const entregas = [];
-  const itemMap = {
-    tiktok_videos:'TikTok · Vídeos', tiktok_lives:'TikTok · Lives',
-    ig_feed:'Instagram · Carrossel / Estático', ig_reels:'Instagram · Reels', ig_stories:'Instagram · Stories',
-    yt_vod:'YouTube · VOD', yt_shorts:'YouTube · Shorts', yt_live:'YouTube · Live',
-    linkedin_posts:'LinkedIn · Posts', linkedin_videos:'LinkedIn · Vídeos',
-    x_tweets:'Twitter/X · Tweets', x_threads:'Twitter/X · Threads',
-    threads_posts:'Threads · Posts'
-  };
-  Object.entries(itemMap).forEach(([k,label])=>{
-    if (po[k] && po[k]>0) entregas.push({label, qtd:po[k]});
-  });
-  if (vol.reposts>0) entregas.push({label:'Reposts', qtd:vol.reposts});
-  if (vol.responding>0) entregas.push({label:'Responding (interações)', qtd:vol.responding});
-  const rel = vol.relatorios || {};
-  const relMap = {
-    sentimento:'Relatório de Sentimento', midia:'Relatório de Mídia',
-    performance:'Relatório de Performance', dashboard_integrado:'Dashboard Integrado',
-    plano_editorial:'Plano Editorial', planejamento_campanha:'Planejamento de Campanha'
-  };
-  Object.entries(relMap).forEach(([k,label])=>{
-    if (rel[k] && rel[k]>0) entregas.push({label, qtd:rel[k]});
-  });
+  // Volumetria & Escopo na carta: ver cartaEscopoLista (3 grupos, itens > 0, editável em carta_overrides.escopo)
+  const escopoHtml = (()=>{
+    const BTN_ADD = (g, rotulo, plat) => `<button type="button" class="font-semibold text-orange hover:underline" onclick="addEscopoCarta('${orc.id}','${g}',this.dataset.plat)" ${plat ? `data-plat="${escapeHtml(plat)}" ` : ''}title="Adicionar item (só na carta)">+ ${escapeHtml(rotulo)}</button>`;
+    const linha = (x) => {
+      const q = Number(x.qtd) || 0;
+      return `<div class="flex items-baseline justify-between gap-3 py-2 border-b border-ink-800/70 ${q>0 ? '' : 'no-print opacity-60'}" data-eid="${escapeHtml(x.id)}">
+        <span class="text-sm text-ink-200 min-w-0"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span>${q>0 ? '' : ' <span class="no-print text-[11px] text-yellow-400">zerado: não sai no PDF</span>'}</span>
+        <span class="flex items-baseline gap-2"><span class="font-display font-bold tabular-nums"><span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'qtd', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a quantidade">${q}</span></span>
+        ${BTN_X(`removerEscopoCarta('${orc.id}','${escapeHtml(x.id)}')`, 'Excluir item')}</span>
+      </div>`;
+    };
+    const grupos = VOL_GRUPOS.map(gr=>{
+      const itens = cartaEscopoGrupo(orc, gr.id);
+      if (!itens.length) return '';
+      const sai = itens.some(x=>(Number(x.qtd)||0) > 0); // grupo sem nenhum item > 0 só aparece na tela
+      let corpo;
+      if (gr.id === 'posts'){
+        corpo = cartaEscopoPlataformas(itens).map(pg=>`<div class="mb-3">
+          <div class="flex items-baseline gap-2 mt-2 mb-0.5">
+            <span contenteditable="true" class="editable-txt text-xs font-bold text-ink-300 focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-plat="${escapeHtml(pg.plat)}" onblur="renomearPlatEscopoCarta(this.dataset.id, this.dataset.plat, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear a plataforma">${escapeHtml(pg.plat)}</span>
+            <span class="no-print text-[11px]">${BTN_ADD('posts', 'item', pg.plat)}</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">${pg.itens.map(linha).join('')}</div>
+        </div>`).join('');
+      } else {
+        corpo = `<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">${itens.map(linha).join('')}</div>`;
+      }
+      return `<div class="mb-5 ${sai ? '' : 'no-print'}" data-escopo-grupo="${gr.id}">
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-1">${gr.nome}</div>
+        ${corpo}
+      </div>`;
+    }).join('');
+    const controles = `<div class="no-print flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-ink-400">
+      <span class="text-ink-500">Volumetria & Escopo (só na carta):</span>
+      ${BTN_ADD('posts', 'nova plataforma', 'Nova plataforma')}
+      ${BTN_ADD('reposts', 'item em Reposts')}
+      ${BTN_ADD('relatorios', 'item em Relatórios & Planejamento')}
+      ${temEscopoEditado ? `<button type="button" class="text-ink-400 hover:text-white underline" onclick="resetarEscopoCarta('${orc.id}')" title="Voltar aos itens preenchidos no orçamento">restaurar do orçamento</button>` : ''}
+    </div>`;
+    return `<div class="mb-8" data-escopo>${grupos}${controles}</div>`;
+  })();
 
   return `
   <style>
@@ -4151,7 +4287,7 @@ function renderCarta(ctx){
     ${hasOverrides ? (()=>{
       const labelsVals = {total:'total', caches:'cachês', producao:'produção', midia:'mídia', impostos:'impostos', fee_snack:'fee Snack'};
       const camposVals = ovr.vals ? Object.keys(ovr.vals).map(k=>labelsVals[k]||k) : [];
-      const temIntro = !!ovr.intro;
+      const temIntro = !!cartaIntroOverride(orc);
       const sinopsesEditadas = ovr.sinopses ? Object.keys(ovr.sinopses) : [];
       const todosLabels = [];
       if (temIntro) todosLabels.push('introdução');
@@ -4160,6 +4296,7 @@ function renderCarta(ctx){
       if (ovr.rotulos && Object.keys(ovr.rotulos).length) todosLabels.push('nomes das linhas do investimento');
       if (ovr.ocultos && Object.keys(ovr.ocultos).length) todosLabels.push('linhas excluídas');
       if (cartaExtras(orc).length) todosLabels.push('itens adicionados');
+      if (temEscopoEditado) todosLabels.push('itens da Volumetria na carta');
       if (ovr.subitens && Object.keys(ovr.subitens).length) todosLabels.push('subitens ('+Object.keys(ovr.subitens).map(k=>CARTA_LINHAS_PADRAO[k]||k).join(', ')+')');
       const botoesReset = [];
       if (ovr.vals){
@@ -4285,12 +4422,14 @@ function renderCarta(ctx){
 
       <!-- 2. ESCOPO -->
       <div class="mb-10">
-        <div class="text-[11px] uppercase tracking-widest text-orange font-bold mb-4">2 · O que a Snack entrega</div>
+        <div class="text-[11px] uppercase tracking-widest text-orange font-bold mb-4">2 · Descrição dos Serviços</div>
 
         ${(()=>{
-          const introTxt = ovr.intro || orc.carta_ia?.introducao || `A Snack atua como time dedicado de criação e produção pra ${orc.cliente}, com squad organizado em áreas complementares. Tudo integrado, sem custos abertos por função — você contrata o output, não o tempo.`;
+          const introTxt = cartaIntroTexto(orc);
           return `<div class="text-sm text-ink-200 leading-relaxed mb-6" style="white-space: pre-wrap;">${editText('intro', introTxt)}</div>`;
         })()}
+
+        ${escopoHtml}
 
         <div class="space-y-5 mt-5">
           ${ordemAreas.map(area=>{
@@ -4314,17 +4453,6 @@ function renderCarta(ctx){
           ${ordemAreas.length === 0 ? '<div class="text-sm text-ink-400 italic p-4 text-center border border-dashed border-ink-700 rounded-lg">Sem squad alocado no orçamento.</div>' : ''}
         </div>
       </div>
-
-      <!-- 3. ENTREGAS (volumetria) -->
-      ${entregas.length > 0 ? `<div class="mb-6">
-        <div class="text-[11px] uppercase tracking-widest text-orange font-bold mb-4">3 · Entregas do contrato</div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-          ${entregas.map(e=>`<div class="flex items-baseline justify-between py-2 border-b border-ink-800/70">
-            <span class="text-sm text-ink-200">${e.label}</span>
-            <span class="font-display font-bold tabular-nums">${e.qtd}</span>
-          </div>`).join('')}
-        </div>
-      </div>` : ''}
 
       <!-- Footer -->
       <div class="mt-10 pt-6 border-t border-ink-800 text-center">
@@ -4587,11 +4715,26 @@ function copiarCarta(id){
   if (impostoCarta > 0 && !cartaLinhaOculta(orc,'impostos')) txt += (cartaLinhaRotulo(orc,'impostos') ? `  ${cartaLinhaRotulo(orc,'impostos').padEnd(32)}` : `  Impostos (${(impostoPctCarta*100).toFixed(2).replace('.',',')}%)                `) + `${fmtBRL(impostoCarta).padStart(16)}\n`;
   if (!cartaLinhaOculta(orc,'fee_snack')) txt += `  ${rotuloTxt('fee_snack','Fee Snack (gestão e operação)').padEnd(32)}${fmtBRL(feeSnackPuro).padStart(16)}\n`;
   txt += `\n`;
-  txt += `=== 2 · O QUE A SNACK ENTREGA ===\n\n`;
-  if (orc.carta_ia?.introducao){ txt += orc.carta_ia.introducao + '\n\n'; }
+  txt += `=== 2 · DESCRIÇÃO DOS SERVIÇOS ===\n\n`;
+  txt += cartaIntroTexto(orc) + '\n\n';
+  // Volumetria & Escopo: mesmos grupos e itens da tela (só quantidade > 0)
+  VOL_GRUPOS.forEach(gr=>{
+    const itens = cartaEscopoVisiveis(orc, gr.id);
+    if (!itens.length) return;
+    txt += `${gr.nome.toUpperCase()}\n`;
+    if (gr.id === 'posts'){
+      cartaEscopoPlataformas(itens).forEach(pg=>{
+        txt += `  ${pg.plat}\n`;
+        pg.itens.forEach(x=>{ txt += `    · ${String(x.nome||'')}`.padEnd(40) + String(Number(x.qtd)||0).padStart(6) + '\n'; });
+      });
+    } else {
+      itens.forEach(x=>{ txt += `  · ${String(x.nome||'')}`.padEnd(40) + String(Number(x.qtd)||0).padStart(6) + '\n'; });
+    }
+    txt += `\n`;
+  });
   ordemAreas.forEach(area=>{
     txt += `${area === 'LIDERANÇA' ? 'LIDERANÇA' : area}\n`;
-    const sin = orc.carta_ia?.sinopses?.[area] || SINOPSES_AREA[area] || '';
+    const sin = (orc.carta_overrides?.sinopses?.[area]) || orc.carta_ia?.sinopses?.[area] || SINOPSES_AREA[area] || '';
     txt += `${sin}\n`;
     const equipe = Object.entries(areasAlocadas[area]).sort(([a],[b])=>a.localeCompare(b))
       .map(([c,a])=>`${c} ${Math.round(a*100)}%`).join(', ');
