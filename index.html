@@ -289,6 +289,10 @@ tailwind.config = {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M2 12h20"/><path d="M4 8l4-4M16 20l4-4M4 16l4 4M16 4l4 4"/></svg>
           Realizado × Orçado
         </div>
+        <div class="nav-item" data-route="custos-job" title="Custos por Job: orçado × realizado por Nº do JOB (acesso restrito)" style="display:none">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M14 14h4"/></svg>
+          Custos por Job
+        </div>
         <div class="pt-5 mt-3 border-t border-ink-800 space-y-1">
           <div class="text-[10px] tracking-widest text-ink-500 uppercase px-3 mb-2 font-semibold">Configuração</div>
           <div class="nav-item" data-route="premissas">
@@ -563,7 +567,7 @@ function mapearOrcamentos(rows, squadByOrc){
 // outros salvavam até relogar. Agora: (1) Realtime do Supabase avisa quando orcamentos/squad/pagamentos
 // mudam; (2) ao voltar pra aba do navegador e a cada 60 s recarrega em silêncio; (3) telas de edição
 // não são re-renderizadas (não atropela quem está digitando), só a lista em memória é atualizada.
-const ROTAS_LISTA = new Set(['dashboard','orcamentos','clientes','cliente','backlog','custos','relatorio-mensal','realizado','validador','comparador']);
+const ROTAS_LISTA = new Set(['dashboard','orcamentos','clientes','cliente','backlog','custos','relatorio-mensal','realizado','validador','comparador','custos-job']);
 STATE._ultimaRecarga = 0;
 async function recarregarOrcamentosSilencioso(motivo){
   if (STATE._recarregando) return; STATE._recarregando = true;
@@ -592,7 +596,7 @@ async function recarregarOrcamentosSilencioso(motivo){
   finally { STATE._recarregando = false; }
 }
 async function recarregarPagamentosSilencioso(){
-  try { await carregarPagamentos(); if (ROTAS_LISTA.has(STATE.route) && ['custos','validador','dashboard'].includes(STATE.route)){ const ae = document.activeElement; if (!(ae && ['INPUT','TEXTAREA','SELECT'].includes(ae.tagName))) render(); } } catch(e){}
+  try { await carregarPagamentos(); if (ROTAS_LISTA.has(STATE.route) && ['custos','validador','dashboard','custos-job'].includes(STATE.route)){ const ae = document.activeElement; if (!(ae && ['INPUT','TEXTAREA','SELECT'].includes(ae.tagName))) render(); } } catch(e){}
 }
 let _rtDebounce = null, _rtPagDebounce = null, _rtCanal = null;
 function iniciarAtualizacaoAutomatica(){
@@ -928,7 +932,7 @@ const VIEW_TITLES = {
   comparador:'Comparador de Cenários', clientes:'Clientes',
   premissas:'Premissas', cargos:'Cargos & Salários', tipos:'Tipos de Orçamento',
   detalhe:'Orçamento', cliente:'Cliente', carta:'Carta pro Cliente',
-  custos:'Custos & Pagamentos',
+  custos:'Custos & Pagamentos', 'custos-job':'Custos por Job',
   'nota-rapida':'Nota Rápida',
   'relatorio-mensal':'Relatório de Custos',
   'backlog':'Backlog de Faturamento',
@@ -953,6 +957,7 @@ function navigate(r, ctx) {
       r = alvo; ctx = undefined;
     }
   }
+  if (r === 'custos-job' && STATE.route !== 'custos-job' && STATE.cj) STATE.cj.sel = null; // ao entrar pela aba, abre a lista (não o último job)
   STATE.route = r;
   STATE.ctx = ctx;
   if (ROTAS_LISTA.has(r) && STATE._ultimaRecarga && Date.now() - STATE._ultimaRecarga > 30000) setTimeout(()=>recarregarOrcamentosSilencioso('navegacao'), 0);
@@ -992,6 +997,7 @@ function render() {
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
   else if (r==='relatorio-mensal') el.innerHTML = renderRelatorioMensal();
   else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); }
+  else if (r==='custos-job') { el.innerHTML = renderCustosJob(); if (!STATE.cj.sel) cjAtualizarLista(); cjAbrirCarregando(); }
   else if (r==='premissas') { el.innerHTML = renderPremissas(); bindPremissas(); }
   else if (r==='cargos') el.innerHTML = renderCargos();
   else if (r==='tipos') el.innerHTML = renderTipos();
@@ -5238,13 +5244,18 @@ const ABAS_DEF = [
   {id:'validador', nome:'Validar NF Rápida'},
   {id:'relatorio-mensal', nome:'Relatório de Custos'},
   {id:'realizado', nome:'Realizado × Orçado'},
+  {id:'custos-job', nome:'Custos por Job'},
   {id:'premissas', nome:'Premissas'},
   {id:'cargos', nome:'Cargos & Salários'},
   {id:'tipos', nome:'Tipos de Orçamento'}
 ];
 // Sub-rotas herdam a permissão da aba "pai"
 // Abas liberadas à parte: "Todas as abas" não inclui; só admin ou marcação explícita
-const ABAS_A_PARTE = ['pipeline','snackflow','snorder'];
+const ABAS_A_PARTE = ['pipeline','snackflow','snorder','custos-job'];
+// Abas que exigem marcação explícita no usuário: nem administrador nem "Todas as abas" liberam sozinhos
+const ABAS_EXPLICITAS = ['custos-job'];
+function abaMarcadaUsuario(u, id){ return (ABAS_EXPLICITAS.includes(id) ? false : !!u.admin) || (u.abas||[]).includes(id); }
+function abaTravadaUsuario(u, id){ return ABAS_EXPLICITAS.includes(id) ? false : !!u.admin; }
 const ABA_PAI = { detalhe:'orcamentos', carta:'orcamentos', cliente:'clientes', anexo:'validador' };
 STATE.acesso = null; // registro do usuário logado
 STATE.usuariosAcesso = []; // lista (só admin)
@@ -5273,6 +5284,7 @@ function podeAba(r){
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
   if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snorder'));
+  if (r === 'custos-job') return !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
   if (!a) return true;
   if (a.ativo === false) return false;
   if (a.admin) return true;
@@ -5282,7 +5294,7 @@ function podeAba(r){
   return abas.includes(base);
 }
 function primeiraAbaPermitida(){
-  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','snorder','custos','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
+  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','snorder','custos','custos-job','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
   return ordem.find(r => podeAba(r)) || 'nota-rapida';
 }
 function aplicarAcessoNaUI(){
@@ -5523,8 +5535,8 @@ function renderUsuarioConfig(i){
       </div>
       <div>
         <div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold mb-2">Abas</div>
-        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline, SnackFlow e Snorder)')}
-        ${ABAS_DEF.map(a => ABAS_A_PARTE.includes(a.id) ? linha(a.nome + ' <span class="text-[10px] text-ink-500">(liberada à parte)</span>', cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin)) : linha(a.nome, cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas))).join('')}
+        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline, SnackFlow, Snorder e Custos por Job)')}
+        ${ABAS_DEF.map(a => ABAS_A_PARTE.includes(a.id) ? linha(a.nome + ' <span class="text-[10px] text-ink-500">(liberada à parte)</span>', cb(abaMarcadaUsuario(u, a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, abaTravadaUsuario(u, a.id))) : linha(a.nome, cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas))).join('')}
       </div>
     </div>
     <div class="p-6 border-t border-ink-800 flex items-center justify-between gap-2">
@@ -5575,7 +5587,7 @@ function renderUsuariosTabelaAntiga(){
             return `<span class="text-xs text-green-400" title="Último acesso: ${ult}">ativo</span> ${podeSenha?`<button class="btn-ghost text-xs ml-1" onclick="abrirModalSenha('${u.email}', false)">Senha</button>`:`<button class="btn-ghost text-xs ml-1" onclick="enviarLinkSenhaAdmin('${u.email}')" title="A pessoa recebe um link pra criar uma nova senha">Link de senha</button>`}`;
           })()}</td>
           <td class="px-3 py-2 text-center bg-ink-900/30">${cb(todas, `toggleAcessoTodas(${i},this.checked)`)}</td>
-          ${ABAS_DEF.map(a=>`<td class="px-3 py-2 text-center">${ABAS_A_PARTE.includes(a.id) ? cb(!!u.admin || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, !!u.admin) : cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas)}</td>`).join('')}
+          ${ABAS_DEF.map(a=>`<td class="px-3 py-2 text-center">${ABAS_A_PARTE.includes(a.id) ? cb(abaMarcadaUsuario(u, a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, abaTravadaUsuario(u, a.id)) : cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas)}</td>`).join('')}
           <td class="px-3 py-2 text-right whitespace-nowrap">
             <button class="btn-ghost text-xs" onclick="salvarUsuarioAcesso(${i})" id="btn-salvar-user-${i}">Salvar</button>
             ${ehEu?'':`<button class="btn-ghost text-xs text-red-400" onclick="removerUsuarioAcesso(${i})" title="Remove só o controle de acesso (o login continua existindo)">Remover</button>`}
@@ -10163,6 +10175,396 @@ function snorderPDF(id){
   };
   f.srcdoc = html;
   document.body.appendChild(f);
+}
+
+/* =============================================================
+   MÓDULO CUSTOS POR JOB — orçado × realizado por Nº do JOB (área Brasil)
+   Só leitura. Orçado = orçamentos Aprovados (previstoPorCategoria: itens detalhados quando há, repasse = 0).
+   Realizado = custos_realizados (planilha do financeiro) + pagamentos Pago/validados (os mesmos de Custos).
+   A pagar / não validado ficam à parte. Snorder entra só como informação (não soma). Repasse fica fora do saldo.
+   Acesso: aba própria "custos-job" (podeAba exige marcação explícita; admin sozinho não basta).
+============================================================= */
+const CJ_CATS = ['cache','producao','midia','frila'];
+const CJ_ANO_MIN = 2026;       // só jobs de 2026 em diante
+const CJ_ALERTA_AMARELO = 80;  // % consumido
+const CJ_ALERTA_VERMELHO = 100;
+STATE.cj = { cliente:'', busca:'', ordem:'pct', filtro:'todos', sel:null, snorders:null, snoErro:null, snoQuando:0 };
+
+function cjNum(v){ const n = Number(v); return isNaN(n) ? 0 : n; }
+function cjSemNumero(o){ return /^C\d+$/i.test(String(o.id||'').trim()); }
+function cjIdSuspeito(id){ return /\s/.test(String(id||'').trim()); } // ex.: cabeçalho da planilha importado como se fosse um job
+function cjAnoDoJob(o){
+  const d = String(o.data_inicio || o.data || '');
+  const a = parseInt(d.slice(0,4), 10);
+  return isNaN(a) ? CJ_ANO_MIN : a;
+}
+function cjJobsElegiveis(){
+  return (STATE.orcamentos||[]).filter(o=>o.status==='Aprovada' && cjAnoDoJob(o) >= CJ_ANO_MIN);
+}
+function cjPrevistoBruto(o, cat){ return previstoPorCategoria(Object.assign({}, o, { repasse:{} }), cat); }
+
+// Índices por Nº do JOB (uma passada em realizados e pagamentos)
+function cjIndexar(){
+  const real = {}, pag = {};
+  (STATE.realizados||[]).forEach(r=>{ const k = String(r.orcamento_id); (real[k] = real[k] || []).push(r); });
+  (STATE.pagamentos||[]).forEach(p=>{ const k = String(p.orcamento_id); (pag[k] = pag[k] || []).push(p); });
+  return { real, pag };
+}
+function cjRealImportado(rs, cat){
+  const campo = cat === 'cache' ? 'cache' : cat === 'producao' ? 'producao' : cat === 'frila' ? 'freela' : null;
+  return campo ? rs.reduce((s,r)=>s + cjNum(r[campo]), 0) : 0; // a planilha não tem mídia
+}
+function cjPagoValidado(ps, cat){
+  return ps.filter(p=>p.categoria===cat && p.status==='Pago' && (p.origem!=='nota_rapida' || p.validado===true)).reduce((s,p)=>s + cjNum(p.valor), 0);
+}
+function cjAPagar(ps, cat){
+  return ps.filter(p=>p.categoria===cat && (p.status==='A pagar' || (p.origem==='nota_rapida' && !p.validado))).reduce((s,p)=>s + cjNum(p.valor), 0);
+}
+
+function cjCalcularJob(o, idx){
+  const rs = idx.real[String(o.id)] || [], ps = idx.pag[String(o.id)] || [];
+  const cats = CJ_CATS.map(cat=>{
+    const repasse = isRepasse(o, cat);
+    const bruto = cjPrevistoBruto(o, cat);
+    const orcado = repasse ? 0 : bruto;
+    const realImp = cjRealImportado(rs, cat);
+    const pagoVal = cjPagoValidado(ps, cat);
+    const aPagar = cjAPagar(ps, cat);
+    const real = repasse ? 0 : realImp + pagoVal;       // repasse fica fora do saldo
+    return { cat, repasse, bruto, orcado, realImp, pagoVal, real, aPagar: repasse ? 0 : aPagar,
+             foraRepasse: repasse ? (bruto + realImp + pagoVal) : 0,
+             saldo: orcado - real, pct: orcado > 0 ? real / orcado * 100 : null };
+  });
+  const orcado = cats.reduce((s,c)=>s + c.orcado, 0);
+  const real = cats.reduce((s,c)=>s + c.real, 0);
+  const aPagar = cats.reduce((s,c)=>s + c.aPagar, 0);
+  const pct = orcado > 0 ? real / orcado * 100 : null;
+  let nivel = 'ok';
+  if (orcado <= 0) nivel = real > 0 ? 'sem-orcado' : 'sem-custo';
+  else if (pct > CJ_ALERTA_VERMELHO) nivel = 'vermelho';
+  else if (pct >= CJ_ALERTA_AMARELO) nivel = 'amarelo';
+  return { o, id:String(o.id), cats, orcado, real, aPagar, saldo: orcado - real, pct, nivel,
+           semNumero: cjSemNumero(o), semCusto: orcado <= 0, nReal: rs.length, nPag: ps.length };
+}
+
+function cjTodosJobs(){
+  const idx = cjIndexar();
+  return cjJobsElegiveis().map(o=>cjCalcularJob(o, idx));
+}
+
+// Realizado de Nº de JOB que não está entre os jobs aprovados desta tela (id inexistente, não aprovado, < 2026 ou id suspeito)
+function cjOrfaos(){
+  const ok = new Set(cjJobsElegiveis().map(o=>String(o.id)));
+  const porId = {};
+  (STATE.realizados||[]).forEach(r=>{
+    const k = String(r.orcamento_id);
+    if (ok.has(k)) return;
+    (porId[k] = porId[k] || { id:k, valor:0, linhas:0 });
+    porId[k].valor += cjNum(r.total); porId[k].linhas++;
+  });
+  const orcPorId = Object.fromEntries((STATE.orcamentos||[]).map(o=>[String(o.id), o]));
+  return Object.values(porId).map(x=>{
+    const o = orcPorId[x.id];
+    x.motivo = cjIdSuspeito(x.id) ? 'id parece cabeçalho da planilha' : !o ? 'sem orçamento' : o.status !== 'Aprovada' ? 'orçamento não aprovado' : 'fora do recorte (antes de 2026)';
+    return x;
+  }).sort((a,b)=>b.valor - a.valor);
+}
+
+function cjResumo(jobs){
+  const r = { n: jobs.length, comCusto: 0, orcado: 0, real: 0, aPagar: 0, amarelo: 0, vermelho: 0, semCusto: 0, semOrcado: 0, semNumero: 0 };
+  jobs.forEach(j=>{
+    r.orcado += j.orcado; r.real += j.real; r.aPagar += j.aPagar;
+    if (j.orcado > 0) r.comCusto++;
+    if (j.nivel === 'amarelo') r.amarelo++;
+    if (j.nivel === 'vermelho') r.vermelho++;
+    if (j.nivel === 'sem-custo' || j.nivel === 'sem-orcado') r.semCusto++;
+    if (j.nivel === 'sem-orcado') r.semOrcado++;
+    if (j.semNumero) r.semNumero++;
+  });
+  r.saldo = r.orcado - r.real;
+  r.pct = r.orcado > 0 ? r.real / r.orcado * 100 : null;
+  return r;
+}
+
+function cjFiltrarOrdenar(jobs){
+  const f = STATE.cj;
+  const busca = String(f.busca||'').trim().toLowerCase();
+  let l = jobs.filter(j=>{
+    if (f.cliente && j.o.cliente !== f.cliente) return false;
+    if (busca && !(String(j.id).toLowerCase().includes(busca) || String(j.o.cliente||'').toLowerCase().includes(busca) || String(j.o.projeto||'').toLowerCase().includes(busca))) return false;
+    if (f.filtro === 'alerta' && !(j.nivel === 'amarelo' || j.nivel === 'vermelho')) return false;
+    if (f.filtro === 'estouro' && j.nivel !== 'vermelho') return false;
+    if (f.filtro === 'sem-custo' && !j.semCusto) return false;
+    if (f.filtro === 'sem-orcado' && j.nivel !== 'sem-orcado') return false;
+    if (f.filtro === 'sem-numero' && !j.semNumero) return false;
+    return true;
+  });
+  const chavePct = j => j.nivel === 'sem-orcado' ? Infinity : (j.pct == null ? -1 : j.pct);
+  const chaveSaldo = j => j.semCusto && j.real <= 0 ? Infinity : j.saldo;
+  if (f.ordem === 'pct') l.sort((a,b)=> chavePct(b) - chavePct(a) || String(a.id).localeCompare(String(b.id), 'pt-BR', {numeric:true}));
+  else if (f.ordem === 'saldo') l.sort((a,b)=> chaveSaldo(a) - chaveSaldo(b) || String(a.id).localeCompare(String(b.id), 'pt-BR', {numeric:true}));
+  else if (f.ordem === 'saldo-desc') l.sort((a,b)=> (b.semCusto ? -Infinity : b.saldo) - (a.semCusto ? -Infinity : a.saldo) || String(a.id).localeCompare(String(b.id), 'pt-BR', {numeric:true}));
+  else l.sort((a,b)=> String(a.id).localeCompare(String(b.id), 'pt-BR', {numeric:true}));
+  return l;
+}
+
+const CJ_NIVEL = {
+  'ok':         { cor:'#22C55E', rotulo:'' },
+  'amarelo':    { cor:'#EAB308', rotulo:'Atenção · ≥ 80%' },
+  'vermelho':   { cor:'#EF4444', rotulo:'Estouro · > 100%' },
+  'sem-orcado': { cor:'#EF4444', rotulo:'Realizado sem orçado' },
+  'sem-custo':  { cor:'#6B7280', rotulo:'sem custo externo orçado' }
+};
+function cjPctTxt(p){ return p == null ? '—' : p.toFixed(0).replace('.', ',') + '%'; }
+
+function renderCustosJob(){
+  if (STATE.pais !== 'BR') return `<div class="card p-8 text-center text-ink-400">Custos por Job está disponível só na área Brasil. Troque a unidade para BR.</div>`;
+  const todos = cjTodosJobs();
+  if (STATE.cj.sel){
+    const j = todos.find(x=>x.id === STATE.cj.sel);
+    if (j) return renderCustosJobDetalhe(j);
+    STATE.cj.sel = null;
+  }
+  const clientes = [...new Set(todos.map(j=>j.o.cliente).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const f = STATE.cj;
+  const opt = (v, t, cur) => `<option value="${escapeHtml(v)}"${v===cur?' selected':''}>${escapeHtml(t)}</option>`;
+  return `
+  <div class="space-y-4 fade-in" id="cj-root">
+    <div>
+      <div class="text-[11px] uppercase tracking-widest text-orange font-bold">Custos por Job</div>
+      <div class="text-sm text-ink-400 mt-1">Orçado dos orçamentos aprovados × realizado (planilha do financeiro + pagamentos validados), por Nº do JOB. Repasse e Snorders ficam fora do saldo.</div>
+    </div>
+    <div id="cj-totais"></div>
+    <div id="cj-avisos"></div>
+    <div class="card p-4 flex flex-wrap items-end gap-3">
+      <div class="flex-1 min-w-[180px]">
+        <label class="label">Buscar Nº do JOB</label>
+        <input id="cj-busca" class="input text-sm" placeholder="Ex.: 1017 ou cliente..." value="${escapeHtml(f.busca)}" oninput="cjFiltro('busca', this.value)">
+      </div>
+      <div class="min-w-[200px]">
+        <label class="label">Cliente</label>
+        <select id="cj-cliente" class="input text-sm" onchange="cjFiltro('cliente', this.value)">${opt('', 'Todos os clientes', f.cliente)}${clientes.map(c=>opt(c, c, f.cliente)).join('')}</select>
+      </div>
+      <div class="min-w-[190px]">
+        <label class="label">Mostrar</label>
+        <select id="cj-filtro" class="input text-sm" onchange="cjFiltro('filtro', this.value)">
+          ${opt('todos','Todos os jobs',f.filtro)}${opt('alerta','Em alerta (≥ 80%)',f.filtro)}${opt('estouro','Estourados (> 100%)',f.filtro)}${opt('sem-custo','Sem custo externo orçado',f.filtro)}${opt('sem-orcado','Realizado sem orçado',f.filtro)}${opt('sem-numero','Sem Nº de job (C###)',f.filtro)}
+        </select>
+      </div>
+      <div class="min-w-[190px]">
+        <label class="label">Ordenar por</label>
+        <select id="cj-ordem" class="input text-sm" onchange="cjFiltro('ordem', this.value)">
+          ${opt('pct','% consumido (maior primeiro)',f.ordem)}${opt('saldo','Saldo (menor primeiro)',f.ordem)}${opt('saldo-desc','Saldo (maior primeiro)',f.ordem)}${opt('id','Nº do JOB',f.ordem)}
+        </select>
+      </div>
+    </div>
+    <div id="cj-lista"></div>
+  </div>`;
+}
+
+// Atualiza totais, avisos e cards sem recriar os filtros (mantém o foco na busca)
+function cjAtualizarLista(){
+  const raiz = document.getElementById('cj-lista'); if (!raiz) return;
+  const todos = cjTodosJobs();
+  const lista = cjFiltrarOrdenar(todos);
+  const filtrando = !!(STATE.cj.cliente || STATE.cj.busca || STATE.cj.filtro !== 'todos');
+  document.getElementById('cj-totais').innerHTML = cjHtmlTotais(cjResumo(lista), filtrando, todos.length);
+  document.getElementById('cj-avisos').innerHTML = cjHtmlAvisos(todos);
+  raiz.innerHTML = lista.length
+    ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${lista.map(cjHtmlCard).join('')}</div>`
+    : `<div class="card p-8 text-center text-ink-400">Nenhum job com esses filtros.</div>`;
+}
+function cjFiltro(campo, valor){ STATE.cj[campo] = valor; cjAtualizarLista(); }
+
+function cjHtmlTotais(r, filtrando, totalGeral){
+  const orf = cjOrfaos();
+  const orfValor = orf.reduce((s,x)=>s + x.valor, 0);
+  const card = (titulo, valor, sub, cor) => `<div class="card p-4"><div class="text-[11px] uppercase tracking-widest font-semibold" style="color:${cor||'#9CA3AF'}">${titulo}</div><div class="text-2xl font-display font-bold mt-2 tabular-nums" style="${cor?'color:'+cor:''}">${valor}</div><div class="text-xs text-ink-400 mt-2">${sub}</div></div>`;
+  return `<div class="grid grid-cols-2 lg:grid-cols-6 gap-3">
+    ${card('Jobs', r.n, `${r.comCusto} com custo externo orçado${filtrando ? ` · filtro (de ${totalGeral})` : ''}`)}
+    ${card('Orçado', fmtBRL(r.orcado), 'Aprovados, sem repasse', '#F97316')}
+    ${card('Realizado', fmtBRL(r.real), 'Planilha + pagamentos validados', '#22C55E')}
+    ${card('Saldo', fmtBRL(r.saldo), `${cjPctTxt(r.pct)} consumido`, r.saldo < 0 ? '#EF4444' : '#F97316')}
+    ${card('A pagar / não validado', fmtBRL(r.aPagar), 'Fora do saldo', '#EAB308')}
+    ${card('Alertas', `${r.amarelo} <span class="text-ink-500 text-base">atenção</span> · ${r.vermelho} <span class="text-ink-500 text-base">estouro</span>`, `${r.semCusto} sem custo externo orçado`, r.vermelho ? '#EF4444' : r.amarelo ? '#EAB308' : '')}
+  </div>
+  ${orf.length ? `<div class="text-[11px] text-ink-500 mt-2">Realizado importado fora dos jobs aprovados (não entra nos totais acima): <b class="text-yellow-400">${fmtBRL(orfValor)}</b> em ${orf.length} Nº de job — veja os avisos.</div>` : ''}`;
+}
+
+function cjHtmlAvisos(todos){
+  const semNum = todos.filter(j=>j.semNumero);
+  const semOrc = todos.filter(j=>j.nivel === 'sem-orcado');
+  const orf = cjOrfaos();
+  if (!semNum.length && !semOrc.length && !orf.length) return '';
+  const chip = (id, extra) => `<button type="button" class="px-2 py-0.5 rounded bg-ink-900 border border-ink-700 hover:border-orange/50 text-[11px] font-mono" data-id="${escapeHtml(id)}" onclick="cjAbrir(this.dataset.id)">${escapeHtml(id)}${extra||''}</button>`;
+  const lista = (arr, fn) => arr.slice(0,14).map(fn).join(' ') + (arr.length > 14 ? ` <span class="text-ink-500 text-[11px]">+${arr.length-14}</span>` : '');
+  return `<div class="rounded-lg border border-yellow-500/40 bg-yellow-500/5 px-4 py-3 space-y-2 text-[12px]">
+    <div class="font-semibold text-yellow-400">Avisos de dados</div>
+    ${semNum.length ? `<div><b>${semNum.length}</b> job${semNum.length>1?'s':''} aprovado${semNum.length>1?'s':''} ainda sem Nº de job (ID tipo C###): ${lista(semNum, j=>chip(j.id))}</div>` : ''}
+    ${semOrc.length ? `<div><b>${semOrc.length}</b> job${semOrc.length>1?'s':''} com realizado e sem custo externo orçado: ${lista(semOrc, j=>chip(j.id, ' · ' + fmtBRL(j.real)))}</div>` : ''}
+    ${orf.length ? `<div><b>${orf.length}</b> Nº de job com realizado importado que não bate com um orçamento aprovado (ids órfãos): ${orf.slice(0,14).map(x=>`<span class="px-2 py-0.5 rounded bg-ink-900 border border-ink-700 text-[11px]" title="${escapeHtml(x.motivo)}"><span class="font-mono">${escapeHtml(x.id)}</span> · ${fmtBRL(x.valor)} <span class="text-ink-500">(${escapeHtml(x.motivo)})</span></span>`).join(' ')}${orf.length>14?` <span class="text-ink-500">+${orf.length-14}</span>`:''}</div>` : ''}
+  </div>`;
+}
+
+function cjHtmlCard(j){
+  const n = CJ_NIVEL[j.nivel];
+  const largura = j.pct == null ? (j.nivel === 'sem-orcado' ? 100 : 0) : Math.min(100, j.pct);
+  const corBarra = j.nivel === 'ok' ? '#22C55E' : n.cor;
+  const o = j.o;
+  const badge = (t, cor) => `<span class="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider" style="background:${cor}22;color:${cor}">${t}</span>`;
+  return `<div class="card p-4 cursor-pointer hover:border-orange/40 transition" data-id="${escapeHtml(j.id)}" onclick="cjAbrir(this.dataset.id)" style="${j.nivel==='vermelho'||j.nivel==='sem-orcado' ? 'border-color:rgba(239,68,68,.45);' : j.nivel==='amarelo' ? 'border-color:rgba(234,179,8,.45);' : ''}">
+    <div class="flex items-center justify-between gap-2 mb-1">
+      <div class="font-display font-bold text-lg text-orange">${escapeHtml(j.id)}</div>
+      <div class="flex gap-1 flex-wrap justify-end">
+        ${j.semNumero ? badge('sem Nº de job', '#EAB308') : ''}
+        ${j.nivel === 'sem-custo' ? badge('sem custo externo orçado', '#9CA3AF') : n.rotulo ? badge(n.rotulo, n.cor) : ''}
+      </div>
+    </div>
+    <div class="font-semibold text-sm leading-snug">${escapeHtml(o.cliente||'—')}${o.projeto ? ` <span class="text-ink-300 font-normal">· ${escapeHtml(o.projeto)}</span>` : ''}</div>
+    <div class="mt-3 h-2 bg-ink-800 rounded-full overflow-hidden"><div class="h-full" style="width:${largura.toFixed(0)}%;background:${corBarra}"></div></div>
+    <div class="flex items-baseline justify-between mt-2 text-[12px]">
+      <span class="text-ink-400 tabular-nums">${fmtBRL(j.real)} <span class="text-ink-500">/ ${fmtBRL(j.orcado)}</span></span>
+      <span class="font-bold tabular-nums" style="color:${n.cor}">${cjPctTxt(j.pct)}</span>
+    </div>
+    <div class="flex items-baseline justify-between mt-1 text-[12px]">
+      <span class="text-ink-500">Saldo</span>
+      <span class="font-display font-bold tabular-nums ${j.saldo<0?'text-red-400':''}">${j.semCusto && j.real<=0 ? '—' : fmtBRL(j.saldo)}</span>
+    </div>
+    ${j.aPagar > 0 ? `<div class="flex items-baseline justify-between mt-1 text-[11px]"><span class="text-yellow-400">A pagar / não validado</span><span class="text-yellow-400 tabular-nums">${fmtBRL(j.aPagar)}</span></div>` : ''}
+  </div>`;
+}
+
+function cjAbrir(id){ STATE.cj.sel = String(id); render(); try { window.scrollTo(0,0); } catch(e){} }
+function cjFechar(){ STATE.cj.sel = null; render(); }
+
+// Orçado de Produção por Categoria/Item (Produção Detalhada). Formato novo (v:2) tem Item; antigo só categoria.
+function cjProducaoDetalhe(o){
+  const its = Array.isArray(o.producao_itens) ? o.producao_itens : [];
+  if (!its.length) return null;
+  const mult = o.custos_mensais ? (o.meses||1) : 1;
+  const grupos = new Map();
+  its.forEach(it=>{
+    const cat = String(it.categoria||'').trim() || 'Sem categoria';
+    const item = it.v === 2 ? (String(it.item||'').trim() || null) : null;
+    const g = grupos.get(cat) || { categoria:cat, total:0, itens:new Map(), antigo:false };
+    const v = cjNum(it.valor) * mult;
+    g.total += v;
+    if (it.v === 2){ const k = item || '(sem item)'; g.itens.set(k, (g.itens.get(k)||0) + v); } else g.antigo = true;
+    grupos.set(cat, g);
+  });
+  return [...grupos.values()].map(g=>({ categoria:g.categoria, total:g.total, antigo:g.antigo, itens:[...g.itens.entries()].map(([nome,valor])=>({nome,valor})) }));
+}
+
+function cjCarregarSnorders(force){
+  const c = STATE.cj;
+  if (!force && c.snorders && Date.now() - c.snoQuando < 60000) return Promise.resolve();
+  return Promise.resolve(sb.from('snorders').select('numero,orcamento_id,categoria,valor,status,criado_em').eq('pais','BR').order('criado_em', { ascending:false }).limit(3000))
+    .then(({ data, error })=>{ if (error){ c.snoErro = error.message || 'erro'; c.snorders = []; } else { c.snoErro = null; c.snorders = data || []; } c.snoQuando = Date.now(); })
+    .catch(e=>{ c.snoErro = (e && e.message) || 'erro'; c.snorders = []; c.snoQuando = Date.now(); });
+}
+// Atualiza (só leitura) pagamentos, realizado e Snorders ao abrir a tela; no máximo a cada 20s
+async function cjAbrirCarregando(){
+  const c = STATE.cj;
+  if (c.snorders !== null && Date.now() - (c.carregadoEm||0) < 20000) return;
+  c.carregadoEm = Date.now();
+  try { await Promise.all([carregarPagamentos(), carregarRealizadosSilent(), cjCarregarSnorders(true)]); } catch(e){}
+  if (STATE.route === 'custos-job') cjRedesenhar();
+}
+function cjRedesenhar(){
+  const el = document.getElementById('view'); if (!el) return;
+  const ae = document.activeElement;
+  if (!STATE.cj.sel && ae && el.contains(ae) && ['INPUT','SELECT'].includes(ae.tagName) && document.getElementById('cj-lista')){ cjAtualizarLista(); return; } // não tira o foco de quem está digitando
+  el.innerHTML = renderCustosJob();
+  if (!STATE.cj.sel) cjAtualizarLista();
+}
+
+function renderCustosJobDetalhe(j){
+  const o = j.o;
+  const kpi = (t, v, cor) => `<div class="rounded-xl p-3 border border-ink-700 bg-ink-900/40"><div class="text-[10px] uppercase tracking-widest text-ink-400 font-semibold">${t}</div><div class="font-display font-bold text-xl mt-1 tabular-nums" style="${cor?'color:'+cor:''}">${v}</div></div>`;
+  const n = CJ_NIVEL[j.nivel];
+  const rs = (STATE.realizados||[]).filter(r=>String(r.orcamento_id) === j.id).sort((a,b)=>String(a.periodo_ref).localeCompare(String(b.periodo_ref)));
+  const ps = (STATE.pagamentos||[]).filter(p=>String(p.orcamento_id) === j.id).sort((a,b)=>String(b.data_pagamento||'').localeCompare(String(a.data_pagamento||'')));
+  const snos = (STATE.cj.snorders||[]).filter(s=>String(s.orcamento_id) === j.id);
+  const detProd = cjProducaoDetalhe(o);
+  const th = (t, dir) => `<th class="p-2 ${dir==='l'?'text-left':'text-right'}">${t}</th>`;
+  const pillCat = cat => `<span class="pill" style="background:${CORES_CAT[cat]}20;color:${CORES_CAT[cat]};border:1px solid ${CORES_CAT[cat]}40;font-size:10px;">${escapeHtml(NOMES_CAT[cat]||cat)}</span>`;
+  return `
+  <div class="space-y-4 fade-in">
+    <button class="text-sm text-orange hover:text-orange-400 font-semibold" onclick="cjFechar()">← Voltar para Custos por Job</button>
+    <div class="card p-6">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="font-display font-bold text-2xl text-orange">${escapeHtml(j.id)}</div>
+          <div class="font-display font-bold text-xl mt-1">${escapeHtml(o.cliente||'—')}</div>
+          ${o.projeto ? `<div class="text-orange text-base">${escapeHtml(o.projeto)}</div>` : ''}
+          <div class="text-xs text-ink-400 mt-1">${escapeHtml(o.tipo||'')} · ${o.meses} ${o.meses===1?'mês':'meses'} · Início ${fmtData(o.data_inicio||o.data)}${o.custos_mensais ? ' · custos lançados por mês (× meses)' : ''}</div>
+        </div>
+        <div class="flex gap-2 flex-wrap">
+          ${j.semNumero ? '<span class="text-[10px] px-2 py-1 rounded font-bold uppercase tracking-wider" style="background:#EAB30822;color:#EAB308">sem Nº de job (ID tipo C###)</span>' : ''}
+          ${j.nivel !== 'ok' ? `<span class="text-[10px] px-2 py-1 rounded font-bold uppercase tracking-wider" style="background:${n.cor}22;color:${n.cor}">${n.rotulo}</span>` : ''}
+        </div>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mt-5">
+        ${kpi('Orçado', fmtBRL(j.orcado), '#F97316')}
+        ${kpi('Realizado', fmtBRL(j.real), '#22C55E')}
+        ${kpi('Saldo', j.semCusto && j.real<=0 ? '—' : fmtBRL(j.saldo), j.saldo<0 ? '#EF4444' : '')}
+        ${kpi('% consumido', cjPctTxt(j.pct), n.cor)}
+        ${kpi('A pagar / não validado', fmtBRL(j.aPagar), '#EAB308')}
+      </div>
+      <div class="mt-4 h-2.5 bg-ink-800 rounded-full overflow-hidden"><div class="h-full" style="width:${(j.pct==null?(j.nivel==='sem-orcado'?100:0):Math.min(100,j.pct)).toFixed(0)}%;background:${j.nivel==='ok'?'#22C55E':n.cor}"></div></div>
+    </div>
+
+    <div class="card p-6">
+      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-3">Orçado × realizado por categoria</div>
+      <div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr class="text-[10px] uppercase tracking-widest text-ink-400">${th('Categoria','l')}${th('Orçado')}${th('Planilha')}${th('Pagos validados')}${th('Realizado')}${th('Saldo')}${th('%')}${th('A pagar / não validado')}</tr></thead>
+        <tbody>${j.cats.map(c=>`<tr class="border-t border-ink-800">
+          <td class="p-2">${pillCat(c.cat)}${c.repasse ? ' <span class="text-[10px] text-ink-500">repasse — fora do saldo</span>' : ''}</td>
+          <td class="p-2 text-right tabular-nums">${c.repasse ? `<span class="text-ink-500" title="Repasse: não entra no saldo">${fmtBRL(c.bruto)}</span>` : fmtBRL(c.orcado)}</td>
+          <td class="p-2 text-right tabular-nums text-ink-300">${c.cat==='midia' ? '<span class="text-ink-500" title="A planilha do financeiro não tem mídia">—</span>' : fmtBRL(c.realImp)}</td>
+          <td class="p-2 text-right tabular-nums text-ink-300">${fmtBRL(c.pagoVal)}</td>
+          <td class="p-2 text-right tabular-nums font-semibold">${c.repasse ? '—' : fmtBRL(c.real)}</td>
+          <td class="p-2 text-right tabular-nums ${c.saldo<0?'text-red-400':''}">${c.repasse ? '—' : fmtBRL(c.saldo)}</td>
+          <td class="p-2 text-right tabular-nums" style="color:${c.pct==null?'#9CA3AF':c.pct>CJ_ALERTA_VERMELHO?'#EF4444':c.pct>=CJ_ALERTA_AMARELO?'#EAB308':'#22C55E'}">${c.repasse ? '—' : cjPctTxt(c.pct)}</td>
+          <td class="p-2 text-right tabular-nums text-yellow-400">${c.aPagar>0 ? fmtBRL(c.aPagar) : '—'}</td>
+        </tr>`).join('')}</tbody>
+        <tfoot><tr class="border-t-2 border-ink-700 font-bold"><td class="p-2">Total</td><td class="p-2 text-right tabular-nums">${fmtBRL(j.orcado)}</td><td></td><td></td><td class="p-2 text-right tabular-nums">${fmtBRL(j.real)}</td><td class="p-2 text-right tabular-nums ${j.saldo<0?'text-red-400':''}">${fmtBRL(j.saldo)}</td><td class="p-2 text-right tabular-nums">${cjPctTxt(j.pct)}</td><td class="p-2 text-right tabular-nums text-yellow-400">${j.aPagar>0?fmtBRL(j.aPagar):'—'}</td></tr></tfoot>
+      </table></div>
+      ${j.semCusto ? '<div class="text-xs text-ink-400 mt-3">Este job não tem custo externo orçado (só squad interno). Cachê, produção, mídia e freela não foram orçados.</div>' : ''}
+      <div class="text-[11px] text-ink-500 mt-2">Cachê e Freela mostram só o total orçado; o detalhamento por creator não aparece aqui.</div>
+    </div>
+
+    ${detProd ? `<div class="card p-6">
+      <div class="text-[11px] uppercase tracking-widest font-bold mb-1" style="color:#A855F7">Produção Detalhada (orçado)</div>
+      <div class="text-xs text-ink-500 mb-3">Realizado ainda não é lançado por categoria/item; o realizado de Produção aparece só no total acima.${isRepasse(o,'producao') ? ' Produção está marcada como repasse neste orçamento.' : ''}</div>
+      <table class="w-full text-sm"><tbody>
+        ${detProd.map(g=>`<tr class="border-t border-ink-800"><td class="p-2 font-semibold">${escapeHtml(g.categoria)}${g.antigo ? ' <span class="text-[10px] text-ink-500">(formato antigo, sem item)</span>' : ''}</td><td class="p-2 text-right tabular-nums font-semibold">${fmtBRL(g.total)}</td></tr>
+          ${g.itens.map(it=>`<tr><td class="p-2 pl-7 text-ink-300">${escapeHtml(it.nome)}</td><td class="p-2 text-right tabular-nums text-ink-300">${fmtBRL(it.valor)}</td></tr>`).join('')}`).join('')}
+      </tbody></table>
+    </div>` : ''}
+
+    <div class="card p-6">
+      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-3">Realizado por período (planilha do financeiro)</div>
+      ${rs.length ? `<table class="w-full text-sm"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-400">${th('Período','l')}${th('Cachê')}${th('Produção')}${th('Freela')}${th('Total')}</tr></thead><tbody>
+        ${rs.map(r=>`<tr class="border-t border-ink-800"><td class="p-2">${escapeHtml(r.periodo_ref||'—')}</td><td class="p-2 text-right tabular-nums">${cjNum(r.cache)>0?fmtBRL(r.cache):'—'}</td><td class="p-2 text-right tabular-nums">${cjNum(r.producao)>0?fmtBRL(r.producao):'—'}</td><td class="p-2 text-right tabular-nums">${cjNum(r.freela)>0?fmtBRL(r.freela):'—'}</td><td class="p-2 text-right tabular-nums font-semibold">${fmtBRL(r.total)}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="text-sm text-ink-400">Nenhum realizado importado para este job.</div>'}
+    </div>
+
+    <div class="card p-6">
+      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-3">Lançamentos (pagamentos e notas rápidas)</div>
+      ${ps.length ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-400">${th('Data','l')}${th('Categoria','l')}${th('Descrição','l')}${th('Situação','l')}${th('Valor')}</tr></thead><tbody>
+        ${ps.map(p=>{ const validado = p.status==='Pago' && (p.origem!=='nota_rapida' || p.validado===true); const sit = validado ? '<span class="text-green-400">Pago / validado</span>' : '<span class="text-yellow-400">'+(p.origem==='nota_rapida' && !p.validado ? 'Nota rápida não validada' : 'A pagar')+'</span>';
+          return `<tr class="border-t border-ink-800"><td class="p-2 tabular-nums">${p.data_pagamento ? fmtData(p.data_pagamento) : '—'}</td><td class="p-2">${pillCat(p.categoria)}</td><td class="p-2 text-ink-300">${escapeHtml(p.descricao||'—')}</td><td class="p-2">${sit}</td><td class="p-2 text-right tabular-nums">${fmtBRL(p.valor)}</td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="text-sm text-ink-400">Nenhum lançamento para este job.</div>'}
+    </div>
+
+    <div class="card p-6">
+      <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-1">Snorders do job <span class="text-ink-500 normal-case tracking-normal font-normal">· só informação, não entram no saldo</span></div>
+      ${STATE.cj.snorders === null ? '<div class="text-sm text-ink-400 mt-2">Carregando…</div>' : STATE.cj.snoErro ? '<div class="text-sm text-yellow-400 mt-2">Não foi possível carregar as Snorders agora.</div>' : snos.length ? `<table class="w-full text-sm mt-2"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-400">${th('Nº','l')}${th('Categoria','l')}${th('Status','l')}${th('Valor')}</tr></thead><tbody>
+        ${snos.map(s=>`<tr class="border-t border-ink-800"><td class="p-2 font-mono text-xs">${escapeHtml(s.numero||'')}</td><td class="p-2">${pillCat(s.categoria)}</td><td class="p-2 ${s.status==='Cancelada'?'text-ink-500':s.status==='Pendente'?'text-yellow-400':''}">${escapeHtml(s.status||'')}${s.status==='Pendente' ? ' (aguardando aprovação de estouro)' : ''}</td><td class="p-2 text-right tabular-nums ${s.status==='Cancelada'?'text-ink-500 line-through':''}">${fmtBRL(s.valor)}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="text-sm text-ink-400 mt-2">Nenhuma Snorder para este job.</div>'}
+    </div>
+  </div>`;
 }
 
 /* =============================================================
