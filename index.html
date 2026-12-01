@@ -567,6 +567,9 @@ function mapearOrcamentos(rows, squadByOrc){
 // outros salvavam até relogar. Agora: (1) Realtime do Supabase avisa quando orcamentos/squad/pagamentos
 // mudam; (2) ao voltar pra aba do navegador e a cada 60 s recarrega em silêncio; (3) telas de edição
 // não são re-renderizadas (não atropela quem está digitando), só a lista em memória é atualizada.
+// Custos por Job (PR #22) fica guardado, mas DESLIGADO a pedido do Nick (SD-29): sem menu, sem rota e fora da tela de
+// Usuários. A linha de permissão 'custos-job' no banco continua intacta e inerte. Para religar: true (e rever o texto de acesso).
+const FEATURE_CUSTOS_JOB = false;
 const ROTAS_LISTA = new Set(['dashboard','orcamentos','clientes','cliente','backlog','custos','relatorio-mensal','realizado','validador','comparador','custos-job']);
 STATE._ultimaRecarga = 0;
 async function recarregarOrcamentosSilencioso(motivo){
@@ -997,6 +1000,7 @@ function render() {
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
   else if (r==='relatorio-mensal') el.innerHTML = renderRelatorioMensal();
   else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); }
+  else if (r==='custos-job' && !FEATURE_CUSTOS_JOB) { navigate(primeiraAbaPermitida()); return; } // recurso desligado: nunca abre a tela
   else if (r==='custos-job') { el.innerHTML = renderCustosJob(); if (!STATE.cj.sel) cjAtualizarLista(); cjAbrirCarregando(); }
   else if (r==='premissas') { el.innerHTML = renderPremissas(); bindPremissas(); }
   else if (r==='cargos') el.innerHTML = renderCargos();
@@ -5244,7 +5248,7 @@ const ABAS_DEF = [
   {id:'validador', nome:'Validar NF Rápida'},
   {id:'relatorio-mensal', nome:'Relatório de Custos'},
   {id:'realizado', nome:'Realizado × Orçado'},
-  {id:'custos-job', nome:'Custos por Job'},
+  ...(FEATURE_CUSTOS_JOB ? [{id:'custos-job', nome:'Custos por Job'}] : []),
   {id:'premissas', nome:'Premissas'},
   {id:'cargos', nome:'Cargos & Salários'},
   {id:'tipos', nome:'Tipos de Orçamento'}
@@ -5284,7 +5288,7 @@ function podeAba(r){
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
   if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snorder'));
-  if (r === 'custos-job') return !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
+  if (r === 'custos-job') return FEATURE_CUSTOS_JOB && !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
   if (!a) return true;
   if (a.ativo === false) return false;
   if (a.admin) return true;
@@ -5298,6 +5302,7 @@ function primeiraAbaPermitida(){
   return ordem.find(r => podeAba(r)) || 'nota-rapida';
 }
 function aplicarAcessoNaUI(){
+  if (!FEATURE_CUSTOS_JOB) document.querySelectorAll('.nav-item[data-route="custos-job"]').forEach(el => el.remove()); // sem item no menu
   // Esconde abas sem permissão
   document.querySelectorAll('.nav-item[data-route]').forEach(el => {
     const r = el.dataset.route;
@@ -5535,7 +5540,7 @@ function renderUsuarioConfig(i){
       </div>
       <div>
         <div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold mb-2">Abas</div>
-        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline, SnackFlow, Snorder e Custos por Job)')}
+        ${linha('<b>Todas as abas</b>', cb(todas, `toggleAcessoTodas(${i},this.checked)`), 'Inclui abas novas no futuro (exceto Pipeline, SnackFlow, Snorder' + (FEATURE_CUSTOS_JOB ? ' e Custos por Job' : '') + ')')}
         ${ABAS_DEF.map(a => ABAS_A_PARTE.includes(a.id) ? linha(a.nome + ' <span class="text-[10px] text-ink-500">(liberada à parte)</span>', cb(abaMarcadaUsuario(u, a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, abaTravadaUsuario(u, a.id))) : linha(a.nome, cb(todas || (u.abas||[]).includes(a.id), `toggleAcessoAba(${i},'${a.id}',this.checked)`, todas))).join('')}
       </div>
     </div>
