@@ -1,0 +1,28 @@
+# Formalização (SD-32) — e-mail com a Carta Cliente em PDF
+
+## Como funciona
+1. Botão **Formalização** na tela do orçamento (ao lado de "Carta cliente") e na barra da própria carta.
+2. O modal gera o PDF **no navegador**, a partir do mesmo `renderCarta()` da tela (com os `carta_overrides` já aplicados: valores, introdução, escopo, itens, subitens, nomes de linha) e das mesmas regras do `@media print` (fundo branco, texto preto, sem botões). Bibliotecas `html2canvas` e `jsPDF`, carregadas só ao abrir o modal, com SRI. O nome do arquivo e o link de pré-visualização aparecem no modal.
+3. Destinatários: lista de `usuarios_acesso` (a mesma da tela Usuários), só usuários ativos, com busca (sem acento) e chips. Máximo de 20.
+4. Assunto vem pronto: `Formalização - {nº do orçamento/JOB} - {cliente} - {projeto}` (editável). Mensagem em texto livre (obrigatória).
+5. **Enviar** chama a Edge Function `formalizacao-mail` com o JWT do usuário logado.
+
+## Segurança (tudo conferido no servidor — `supabase/functions/formalizacao-mail/handler.ts`)
+- JWT do Supabase obrigatório (`verify_jwt = true` no gateway e `auth.getUser()` dentro da função); quem chama precisa estar em `usuarios_acesso` e ativo.
+- Todo destinatário precisa existir em `usuarios_acesso` (ativo). E-mail de fora, formato "Nome <email>" ou vários numa string são recusados.
+- Limites: 20 destinatários, PDF de até 5 MB (e precisa começar com `%PDF-`), mensagem de até 10.000 caracteres, 20 envios por hora por usuário.
+- Assunto e nome do anexo sem quebra de linha (sem injeção de cabeçalho); o texto vai escapado no HTML do e-mail.
+- Remetente: a conta SMTP da plataforma; `Reply-To` = quem enviou.
+- Credenciais só em secrets da função; nada no repositório.
+
+## Registro de envios
+Migração `migrations/2026-12-02_formalizacao_envios.sql`: tabela `formalizacao_envios` (quem, quando, para quem, assunto, nome/tamanho do anexo, status, erro). Não guarda o PDF nem o texto. Só a função (service role) grava; só administradores leem; ninguém altera ou apaga pelo app. Sem a migração o envio funciona (o limite por hora fica sem contagem e o registro não é gravado — a resposta traz `registrado:false`).
+
+## O que precisa existir no Supabase (projeto jibstoejwfvpzlhymoxe) para o envio funcionar
+1. Rodar a migração acima.
+2. Publicar a função: `supabase functions deploy formalizacao-mail` (verify_jwt ligado, que é o padrão) ou pelo conector do Supabase.
+3. Secrets da função (Edge Functions > Secrets): `ORC_SMTP_USER` e `ORC_SMTP_PASS` (senha de app da conta remetente); opcionais `ORC_SMTP_HOST` (padrão `smtp.gmail.com`) e `ORC_SMTP_PORT` (padrão `465`).
+   Sem os secrets a tela mostra "O e-mail da plataforma ainda não foi configurado".
+
+## Teste sem enviar e-mail
+`POST /functions/v1/formalizacao-mail` com `"dryRun": true` no corpo valida tudo (login, destinatários, limites, PDF) e responde `{ok:true,dryRun:true}` sem enviar nem registrar. A tela nunca manda `dryRun`.
