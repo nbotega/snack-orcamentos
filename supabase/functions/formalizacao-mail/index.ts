@@ -1,4 +1,4 @@
-// Formalização · e-mail com a Carta Cliente (PDF) em anexo. Edge Function do Supabase (mesmo SMTP do Gmail do sc-mail do Snack Contratos,
+// Formalização · e-mail com a SOW (PDF) em anexo. Edge Function do Supabase (mesmo SMTP do Gmail do sc-mail do Snack Contratos,
 // mas enviado com nodemailer: ver smtp.ts, o denomailer quebrava o assunto longo). Regras de segurança e limites ficam em handler.ts (testado localmente com transporte falso).
 // Secrets (Supabase > Edge Functions > Secrets): ORC_SMTP_USER, ORC_SMTP_PASS (senha de app) e, se não forem os padrões,
 // ORC_SMTP_HOST (smtp.gmail.com) e ORC_SMTP_PORT (465). SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY já vêm prontos.
