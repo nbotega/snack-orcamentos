@@ -3662,7 +3662,13 @@ function formalBordasSeguras(root){
     itens.push({ t: r.top - r0, b: r.bottom - r0, h: r.height, folha: !filhosBloco });
   });
   const folhas = itens.filter(i => i.folha && i.h < FORMAL_PAG_H * 0.6);
-  return itens.filter(i => i.h <= 400).map(i => i.b).filter(y => !folhas.some(f => f.t + 1 < y && f.b - 1 > y));
+  // blocos com fundo/borda da identidade (.sow-nobreak: capa, total, fee, áreas): não cortar no meio
+  const blocos = Array.from(root.querySelectorAll('.sow-nobreak')).map(el => { const r = el.getBoundingClientRect(); return { t: r.top - r0, b: r.bottom - r0, h: r.height }; }).filter(i => i.h > 0 && i.h < FORMAL_PAG_H * 0.6);
+  // títulos de seção/grupo ficam junto do conteúdo que vem depois (nunca no fim da página, nem com a descida das letras cortada)
+  const titulos = Array.from(root.querySelectorAll('.sow-sec, .sow-grp')).map(el => { const r = el.getBoundingClientRect(); return { t: r.top - r0, b: r.bottom - r0 }; });
+  // depois de um bloco com fundo/borda corta 4px abaixo (no espaço entre blocos): sem fio de 1px da borda na página seguinte
+  return itens.filter(i => i.h <= 400).map(i => i.b).map(y => blocos.some(f => Math.abs(f.b - y) < 1) ? y + 4 : y)
+    .filter(y => !folhas.some(f => f.t + 1 < y && f.b - 1 > y) && !blocos.some(f => f.t + 1 < y && f.b - 1 > y) && !titulos.some(f => y > f.t && y <= f.b + 3));
 }
 function formalCarregarLib(nome){
   const L = FORMAL_LIBS[nome];
@@ -3681,12 +3687,11 @@ function formalCarregarLib(nome){
 function formalMontarRaiz(orc){
   const root = document.createElement('div');
   root.id = 'formal-pdf-root'; root.setAttribute('aria-hidden', 'true');
-  root.style.cssText = 'position:absolute;left:0;top:0;width:' + FORMAL_PAG_W + 'px;z-index:-1;pointer-events:none;background:#fff;color:#000;padding:0 24px;box-sizing:border-box';
+  root.style.cssText = 'position:absolute;left:0;top:0;width:' + FORMAL_PAG_W + 'px;z-index:-1;pointer-events:none;background:#F5F3ED;color:#111;padding:0 24px;box-sizing:border-box';
   root.innerHTML = '<style>#formal-pdf-root,#formal-pdf-root *{animation:none !important;transition:none !important}'
     + '#formal-pdf-root .no-print,#formal-pdf-root button{display:none !important}'
     + '#formal-pdf-root .carta-wrap{padding:0 !important;max-width:none !important}'
-    + '#formal-pdf-root .carta-card{background:#fff !important;color:#000 !important;border:none !important;border-radius:0 !important;box-shadow:none !important}'
-    + '#formal-pdf-root .carta-card *{color:#000 !important}'
+    + '#formal-pdf-root .carta-card{border:none !important;border-radius:0 !important;box-shadow:none !important}'
     + '#formal-pdf-root .editable-num,#formal-pdf-root .editable-txt{border-bottom:none !important}</style>' + renderCarta({ id: orc.id });
   root.querySelectorAll('.no-print, button').forEach(e => e.remove());
   root.querySelectorAll('[contenteditable]').forEach(e => e.removeAttribute('contenteditable'));
@@ -3697,14 +3702,18 @@ async function formalGerarPDF(orc){
   await Promise.all([formalCarregarLib('html2canvas'), formalCarregarLib('jspdf')]);
   const root = formalMontarRaiz(orc);
   document.body.appendChild(root);
+  // o reset do Tailwind (img{display:block}) engana a medida de linha de base do html2canvas e o texto sairia ~6px mais baixo no PDF:
+  // corrige só durante a geração (medidas das quebras e captura usam o mesmo layout) e remove no fim
+  const fixBase = document.createElement('style'); fixBase.textContent = 'img{display:inline-block !important} img.sow-logo,img.sow-logo-foot{display:block !important}'; document.head.appendChild(fixBase);
   try {
     if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch(e){} }
+    await Promise.all(Array.from(root.querySelectorAll('img')).map(im => (im.decode ? im.decode() : Promise.resolve()).catch(() => {})));   // logo SVG (data URI) pronto antes do html2canvas
     await new Promise(r => requestAnimationFrame(() => r()));
     const total = Math.ceil(root.scrollHeight);
     const util = FORMAL_PAG_H - 2 * FORMAL_MARGEM;
     const quebras = formalQuebras(formalBordasSeguras(root), total, util);
     let escala = 2; while (escala > 1 && total * escala > 14000) escala -= 0.5;
-    const canvas = await window.html2canvas(root, { scale: escala, backgroundColor: '#ffffff', useCORS: true, logging: false, width: FORMAL_PAG_W, windowWidth: FORMAL_PAG_W });
+    const canvas = await window.html2canvas(root, { scale: escala, backgroundColor: '#F5F3ED', useCORS: true, logging: false, width: FORMAL_PAG_W, windowWidth: FORMAL_PAG_W });
     const k = canvas.width / FORMAL_PAG_W;   // px do canvas por px da página
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
@@ -3714,14 +3723,15 @@ async function formalGerarPDF(orc){
     for (let i = 0; i + 1 < quebras.length; i++){
       const y0 = quebras[i], y1 = quebras[i + 1], h = y1 - y0; if (h <= 0) continue;
       const fatia = document.createElement('canvas'); fatia.width = canvas.width; fatia.height = Math.max(1, Math.round(h * k));
-      const g = fatia.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, fatia.width, fatia.height);
+      const g = fatia.getContext('2d'); g.fillStyle = '#F5F3ED'; g.fillRect(0, 0, fatia.width, fatia.height);
       g.drawImage(canvas, 0, Math.round(y0 * k), canvas.width, fatia.height, 0, 0, fatia.width, fatia.height);
       if (i > 0) pdf.addPage('a4', 'p');
+      pdf.setFillColor(245, 243, 237); pdf.rect(0, 0, pw, ph, 'F');   // fundo Off-White #F5F3ED na página inteira (margens inclusive)
       pdf.addImage(fatia.toDataURL('image/jpeg', 0.92), 'JPEG', 0, FORMAL_MARGEM * pt, pw, h * pt, undefined, 'FAST');
     }
     const blob = pdf.output('blob');
     return { blob, bytes: blob.size, paginas: Math.max(1, quebras.length - 1) };
-  } finally { root.remove(); }
+  } finally { root.remove(); fixBase.remove(); }
 }
 function formalBlobParaBase64(blob){
   return new Promise((ok, falha) => {
@@ -4463,6 +4473,14 @@ async function resetarEscopoCarta(id){
   await cartaMutar(id, ovr=>{ delete ovr.escopo; });
 }
 
+/* Logo oficial Snack (brandbook › Logo): SN▶CK com o nacho amarelo no lugar do A. Sem olhos e sem o chevron antigo.
+   Branco (sobre o roxo): snack-logo-branco-nacho-amarelo.svg · Roxo (sobre o off-white): snack-logo-roxo-nacho-amarelo.svg */
+const SOW_LOGO_BRANCO_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"37.2 235.3 1438.5 352.0\"><path transform=\"translate(50.20 548.45)\" fill=\"#FFFFFF\" d=\"M139.1 8.9C215.7 8.9 263.5 -24.7 263.5 -85.1C263.5 -128.3 239.6 -159.1 185.3 -171L127.5 -183.7C112.5 -187.2 106.7 -192.6 106.7 -200.7C106.7 -211.9 117.9 -216.9 135.2 -216.9C155.6 -216.9 164.5 -209.9 166.8 -195.7L250.4 -195.7C247.3 -252.7 208.8 -280.8 136.4 -280.8C53.2 -280.8 20.8 -243.8 20.8 -194.5C20.8 -146.8 50.8 -124.4 94.8 -114.8L152.2 -102.1C167.9 -98.6 176.4 -92.4 176.4 -80.5C176.4 -66.6 165.2 -59.7 142.5 -59.7C115.6 -59.7 102.5 -69.3 100.5 -90.9L13.9 -90.9C18.9 -25.4 63.2 8.9 139.1 8.9Z\"/><path transform=\"translate(302.51 548.45)\" fill=\"#FFFFFF\" d=\"M193 -181L193 -130.6C185.7 -143.3 178.3 -156.4 170.6 -169.1L108.6 -274.3L23.1 -274.3L23.1 0L107.9 0L107.9 -142.1C115.9 -127.9 124 -113.2 132.5 -99L190.3 0L277.7 0L277.7 -274.3L193 -274.3Z\"/><path transform=\"translate(868.25 548.45)\" fill=\"#FFFFFF\" d=\"M154.1 8.9C226.9 8.9 279.3 -35.1 285.1 -106.7L199.1 -106.7C196.1 -75.1 181.4 -59.7 154.9 -59.7C123.3 -59.7 103.6 -83.2 103.6 -136.7C103.6 -187.2 122.9 -212.2 154.9 -212.2C179.1 -212.2 195.3 -198.4 199.1 -170.3L284.3 -170.3C276.2 -238.8 225 -280.8 154.1 -280.8C74.3 -280.8 17.3 -225.3 17.3 -136C17.3 -46.6 74.3 8.9 154.1 8.9Z\"/><path transform=\"translate(1140.59 548.45)\" fill=\"#FFFFFF\" d=\"M294.3 -274.3L188 -274.3L109.4 -187.2L109.4 -274.3L23.1 -274.3L23.1 0L109.4 0L109.4 -82.8L132.1 -107.5L198.4 0L305.1 0L191.8 -164.9Z\"/><g transform=\"translate(594.85 257.95) scale(1.5335)\"><path fill=\"#F0D20A\" d=\"M26.5 192.6C20.5 192.2 12.9 188.3 9.7 183.5C6.6 178.8 7.0 170.5 7.4 164.0C7.8 157.5 10.5 151.0 12.2 144.5C13.8 138.0 15.8 131.6 17.2 125.1C18.6 118.6 20.1 112.2 20.6 105.5C21.2 98.9 21.2 92.0 20.6 85.4C20.1 78.8 18.5 72.5 17.4 66.0C16.3 59.5 14.5 53.1 13.9 46.4C13.3 39.8 12.1 32.4 13.9 26.3C15.6 20.2 19.4 13.0 24.4 9.9C29.3 6.7 37.3 6.6 43.6 7.4C49.9 8.2 56.2 11.7 62.3 14.5C68.4 17.2 74.4 20.4 80.2 23.6C86.1 26.8 91.7 30.5 97.6 33.8C103.4 37.1 109.4 40.1 115.2 43.4C121.0 46.8 126.7 50.4 132.4 53.8C138.1 57.3 144.1 60.4 149.6 64.2C155.2 67.9 161.8 71.2 165.6 76.3C169.5 81.3 172.7 88.5 172.6 94.5C172.6 100.6 169.2 107.8 165.2 112.8C161.3 117.7 154.5 120.7 148.9 124.4C143.3 128.0 137.4 131.3 131.6 134.7C125.9 138.2 120.1 141.5 114.4 145.1C108.7 148.6 103.1 152.3 97.4 155.8C91.7 159.4 86.0 162.8 80.2 166.2C74.4 169.5 68.5 172.8 62.7 176.1C56.9 179.4 51.4 183.4 45.3 186.2C39.3 188.9 32.4 193.0 26.5 192.6Z\"/></g></svg>";
+const SOW_LOGO_ROXO_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"37.2 235.3 1438.5 352.0\"><path transform=\"translate(50.20 548.45)\" fill=\"#4F12E0\" d=\"M139.1 8.9C215.7 8.9 263.5 -24.7 263.5 -85.1C263.5 -128.3 239.6 -159.1 185.3 -171L127.5 -183.7C112.5 -187.2 106.7 -192.6 106.7 -200.7C106.7 -211.9 117.9 -216.9 135.2 -216.9C155.6 -216.9 164.5 -209.9 166.8 -195.7L250.4 -195.7C247.3 -252.7 208.8 -280.8 136.4 -280.8C53.2 -280.8 20.8 -243.8 20.8 -194.5C20.8 -146.8 50.8 -124.4 94.8 -114.8L152.2 -102.1C167.9 -98.6 176.4 -92.4 176.4 -80.5C176.4 -66.6 165.2 -59.7 142.5 -59.7C115.6 -59.7 102.5 -69.3 100.5 -90.9L13.9 -90.9C18.9 -25.4 63.2 8.9 139.1 8.9Z\"/><path transform=\"translate(302.51 548.45)\" fill=\"#4F12E0\" d=\"M193 -181L193 -130.6C185.7 -143.3 178.3 -156.4 170.6 -169.1L108.6 -274.3L23.1 -274.3L23.1 0L107.9 0L107.9 -142.1C115.9 -127.9 124 -113.2 132.5 -99L190.3 0L277.7 0L277.7 -274.3L193 -274.3Z\"/><path transform=\"translate(868.25 548.45)\" fill=\"#4F12E0\" d=\"M154.1 8.9C226.9 8.9 279.3 -35.1 285.1 -106.7L199.1 -106.7C196.1 -75.1 181.4 -59.7 154.9 -59.7C123.3 -59.7 103.6 -83.2 103.6 -136.7C103.6 -187.2 122.9 -212.2 154.9 -212.2C179.1 -212.2 195.3 -198.4 199.1 -170.3L284.3 -170.3C276.2 -238.8 225 -280.8 154.1 -280.8C74.3 -280.8 17.3 -225.3 17.3 -136C17.3 -46.6 74.3 8.9 154.1 8.9Z\"/><path transform=\"translate(1140.59 548.45)\" fill=\"#4F12E0\" d=\"M294.3 -274.3L188 -274.3L109.4 -187.2L109.4 -274.3L23.1 -274.3L23.1 0L109.4 0L109.4 -82.8L132.1 -107.5L198.4 0L305.1 0L191.8 -164.9Z\"/><g transform=\"translate(594.85 257.95) scale(1.5335)\"><path fill=\"#F0D20A\" d=\"M26.5 192.6C20.5 192.2 12.9 188.3 9.7 183.5C6.6 178.8 7.0 170.5 7.4 164.0C7.8 157.5 10.5 151.0 12.2 144.5C13.8 138.0 15.8 131.6 17.2 125.1C18.6 118.6 20.1 112.2 20.6 105.5C21.2 98.9 21.2 92.0 20.6 85.4C20.1 78.8 18.5 72.5 17.4 66.0C16.3 59.5 14.5 53.1 13.9 46.4C13.3 39.8 12.1 32.4 13.9 26.3C15.6 20.2 19.4 13.0 24.4 9.9C29.3 6.7 37.3 6.6 43.6 7.4C49.9 8.2 56.2 11.7 62.3 14.5C68.4 17.2 74.4 20.4 80.2 23.6C86.1 26.8 91.7 30.5 97.6 33.8C103.4 37.1 109.4 40.1 115.2 43.4C121.0 46.8 126.7 50.4 132.4 53.8C138.1 57.3 144.1 60.4 149.6 64.2C155.2 67.9 161.8 71.2 165.6 76.3C169.5 81.3 172.7 88.5 172.6 94.5C172.6 100.6 169.2 107.8 165.2 112.8C161.3 117.7 154.5 120.7 148.9 124.4C143.3 128.0 137.4 131.3 131.6 134.7C125.9 138.2 120.1 141.5 114.4 145.1C108.7 148.6 103.1 152.3 97.4 155.8C91.7 159.4 86.0 162.8 80.2 166.2C74.4 169.5 68.5 172.8 62.7 176.1C56.9 179.4 51.4 183.4 45.3 186.2C39.3 188.9 32.4 193.0 26.5 192.6Z\"/></g></svg>";
+// width/height no <svg> raiz (mesma proporção do viewBox): sem eles o html2canvas desenha o logo cortado no PDF
+const SOW_LOGO_DIM = ' width="1438.5" height="352"';
+const SOW_LOGO_BRANCO_SRC = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SOW_LOGO_BRANCO_SVG.replace('<svg ', '<svg' + SOW_LOGO_DIM + ' '));
+const SOW_LOGO_ROXO_SRC = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SOW_LOGO_ROXO_SVG.replace('<svg ', '<svg' + SOW_LOGO_DIM + ' '));
 function renderCarta(ctx){
   const orc = STATE.orcamentos.find(o=>o.id===ctx?.id);
   if (!orc) return `<div class="card p-8 text-center text-ink-400">Orçamento não encontrado.</div>`;
@@ -4486,25 +4504,25 @@ function renderCarta(ctx){
   const hasOverrides = !!(cartaIntroOverride(orc) || temEscopoEditado || (ovr.sinopses && Object.keys(ovr.sinopses).length) || (ovr.vals && Object.keys(ovr.vals).length) || temComposicaoEditada || !!(ovr.descricoes && Object.keys(ovr.descricoes).length));
 
   // Helpers de edição
-  const editVal = (campo, val) => `<span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" onblur="editarValorCarta(this.dataset.id, this.dataset.campo, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(val)}</span>`;
-  const editText = (path, txt) => `<span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-path="${path}" onblur="editarTextoCarta(this.dataset.id, this.dataset.path, this.innerText)" title="Click pra editar">${txt}</span>`;
+  const editVal = (campo, val) => `<span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" onblur="editarValorCarta(this.dataset.id, this.dataset.campo, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(val)}</span>`;
+  const editText = (path, txt) => `<span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-path="${path}" onblur="editarTextoCarta(this.dataset.id, this.dataset.path, this.innerText)" title="Click pra editar">${txt}</span>`;
   // frase do imposto (calculada): versão com destaque (tela) e em texto puro (base da edição)
   const impPct = (impostoPctCarta*100).toFixed(2).replace('.',',');
   const impDedPass = deducaoImposto>repasseT ? ` − cachês pass-through ${fmtBRL(deducaoImposto-repasseT)}` : '';
-  const impDescHtml = `${impPct}% sobre ` + (repasseT>0 ? `<span class="text-azul-400 font-semibold">${fmtBRL(baseImposto)}</span> (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${impDedPass})` : cachePassThrough ? `<span class="text-azul-400 font-semibold">o fee Snack</span> (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total');
+  const impDescHtml = `${impPct}% sobre ` + (repasseT>0 ? `<span class="sow-acc font-semibold">${fmtBRL(baseImposto)}</span> (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${impDedPass})` : cachePassThrough ? `<span class="sow-acc font-semibold">o fee Snack</span> (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total');
   const impDescTxt = `${impPct}% sobre ` + (repasseT>0 ? `${fmtBRL(baseImposto)} (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${impDedPass})` : cachePassThrough ? `o fee Snack (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total');
   // frase padrão editável embaixo de cada linha da composição (padraoHtml = como aparece sem edição; padraoTxt = o mesmo em texto puro)
   const editDesc = (campo, padraoHtml, padraoTxt) => {
     const ov = cartaDescOverride(orc, campo);
-    return `<span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${escapeHtml(padraoTxt)}" onblur="editarDescCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo volta ao padrão)">${ov ? escapeHtml(ov) : padraoHtml}</span>`;
+    return `<span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${escapeHtml(padraoTxt)}" onblur="editarDescCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo volta ao padrão)">${ov ? escapeHtml(ov) : padraoHtml}</span>`;
   };
 
   // Composição editável (seção 1): nome da linha, botão de excluir e subitens. Controles com .no-print não saem no PDF.
-  const BTN_X = (onclick, title) => `<button type="button" class="no-print text-ink-500 hover:text-red-400 px-1 leading-none" style="font-size:15px" onclick="${onclick}" title="${title}">×</button>`;
+  const BTN_X = (onclick, title) => `<button type="button" class="no-print text-ink-500 sow-x px-1 leading-none" style="font-size:15px" onclick="${onclick}" title="${title}">×</button>`;
   const nomeLinha = (campo, sufixoHtml) => {
     const custom = cartaLinhaRotulo(orc, campo);
     const base = CARTA_LINHAS_PADRAO[campo];
-    return `<span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${base}" onblur="editarRotuloCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(custom || base)}</span>${custom ? '' : (sufixoHtml || '')}`;
+    return `<span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${base}" onblur="editarRotuloCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(custom || base)}</span>${custom ? '' : (sufixoHtml || '')}`;
   };
   const linhaOculta = (campo) => cartaLinhaOculta(orc, campo);
   const subitensHtml = (pai, valorPai) => {
@@ -4517,13 +4535,13 @@ function renderCarta(ctx){
     const diverge = lista.length > 0 && Math.abs(soma - valorPai) > 1;
     return `<div class="pl-6 -mt-1 pb-2 space-y-1 border-b border-ink-800" data-subitens="${pai}">
       ${lista.map(x=>`<div class="flex items-baseline justify-between text-sm text-ink-300">
-        <div class="flex items-baseline gap-2 min-w-0"><span class="text-ink-500">–</span><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
+        <div class="flex items-baseline gap-2 min-w-0"><span class="text-ink-500">–</span><span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
         <div class="flex items-baseline gap-2"><span class="tabular-nums w-36 text-right">
-          <span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></span>
+          <span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></span>
           ${BTN_X(`removerSubCarta('${orc.id}','${pai}','${escapeHtml(x.id)}')`, 'Excluir subitem')}</div>
       </div>`).join('')}
       <div class="no-print flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
-        <button type="button" class="font-semibold text-orange hover:underline" onclick="addSubCarta('${orc.id}','${pai}')">+ subitem</button>
+        <button type="button" class="font-semibold sow-acc hover:underline" onclick="addSubCarta('${orc.id}','${pai}')">+ subitem</button>
         ${editada && cartaSubDerivados(orc, pai).length ? `<button type="button" class="text-ink-400 hover:text-white underline" onclick="resetarSubCarta('${orc.id}','${pai}')" title="Voltar aos itens do orçamento">restaurar do orçamento</button>` : ''}
         ${diverge ? `<span class="text-yellow-400">Subitens somam ${fmtBRL(soma)} (linha: ${fmtBRL(valorPai)})</span> <button type="button" class="text-yellow-400 underline" onclick="salvarOverrideCarta('${orc.id}','vals.${pai}',${soma})" title="Ajusta o valor da linha para a soma dos subitens (só na SOW)">usar soma</button>` : ''}
       </div>
@@ -4531,12 +4549,12 @@ function renderCarta(ctx){
   };
   const extrasHtml = cartaExtras(orc).map(x=>`<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
-              <div class="font-semibold text-base"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
-              ${x.desc ? `<div class="text-xs text-ink-400 mt-0.5"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'desc', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo remove)">${escapeHtml(x.desc)}</span></div>`
-                : `<div class="no-print text-[11px] mt-0.5"><button type="button" class="font-semibold text-orange hover:underline" onclick="editarExtraCarta('${orc.id}','${escapeHtml(x.id)}','desc','Descrição do item')">+ frase</button></div>`}
+              <div class="font-semibold text-base"><span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
+              ${x.desc ? `<div class="text-xs text-ink-400 mt-0.5"><span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'desc', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo remove)">${escapeHtml(x.desc)}</span></div>`
+                : `<div class="no-print text-[11px] mt-0.5"><button type="button" class="font-semibold sow-acc hover:underline" onclick="editarExtraCarta('${orc.id}','${escapeHtml(x.id)}','desc','Descrição do item')">+ frase</button></div>`}
             </div>
             <div class="flex items-baseline gap-3">
-              <div class="font-display font-bold text-lg tabular-nums w-36 text-right"><span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></div>
+              <div class="font-display font-bold text-lg tabular-nums w-36 text-right"><span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></div>
               ${BTN_X(`removerExtraCarta('${orc.id}','${escapeHtml(x.id)}')`, 'Excluir item')}
             </div>
           </div>`).join('');
@@ -4588,12 +4606,12 @@ function renderCarta(ctx){
 
   // Volumetria & Escopo na carta: ver cartaEscopoLista (3 grupos, itens > 0, editável em carta_overrides.escopo)
   const escopoHtml = (()=>{
-    const BTN_ADD = (g, rotulo, plat) => `<button type="button" class="font-semibold text-orange hover:underline" onclick="addEscopoCarta('${orc.id}','${g}',this.dataset.plat)" ${plat ? `data-plat="${escapeHtml(plat)}" ` : ''}title="Adicionar item (só na SOW)">+ ${escapeHtml(rotulo)}</button>`;
+    const BTN_ADD = (g, rotulo, plat) => `<button type="button" class="font-semibold sow-acc hover:underline" onclick="addEscopoCarta('${orc.id}','${g}',this.dataset.plat)" ${plat ? `data-plat="${escapeHtml(plat)}" ` : ''}title="Adicionar item (só na SOW)">+ ${escapeHtml(rotulo)}</button>`;
     const linha = (x) => {
       const q = Number(x.qtd) || 0;
       return `<div class="flex items-baseline justify-between gap-3 py-2 border-b border-ink-800/70 ${q>0 ? '' : 'no-print opacity-60'}" data-eid="${escapeHtml(x.id)}">
-        <span class="text-sm text-ink-200 min-w-0"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span>${q>0 ? '' : ' <span class="no-print text-[11px] text-yellow-400">zerado: não sai no PDF</span>'}</span>
-        <span class="flex items-baseline gap-2"><span class="font-display font-bold tabular-nums"><span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'qtd', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a quantidade">${q}</span></span>
+        <span class="text-sm text-ink-200 min-w-0"><span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span>${q>0 ? '' : ' <span class="no-print text-[11px] text-yellow-400">zerado: não sai no PDF</span>'}</span>
+        <span class="flex items-baseline gap-2"><span class="font-display font-bold tabular-nums"><span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-eid="${escapeHtml(x.id)}" onblur="editarEscopoCarta(this.dataset.id, this.dataset.eid, 'qtd', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a quantidade">${q}</span></span>
         ${BTN_X(`removerEscopoCarta('${orc.id}','${escapeHtml(x.id)}')`, 'Excluir item')}</span>
       </div>`;
     };
@@ -4605,7 +4623,7 @@ function renderCarta(ctx){
       if (gr.id === 'posts'){
         corpo = cartaEscopoPlataformas(itens).map(pg=>`<div class="mb-3">
           <div class="flex items-baseline gap-2 mt-2 mb-0.5">
-            <span contenteditable="true" class="editable-txt text-xs font-bold text-ink-300 focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-plat="${escapeHtml(pg.plat)}" onblur="renomearPlatEscopoCarta(this.dataset.id, this.dataset.plat, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear a plataforma">${escapeHtml(pg.plat)}</span>
+            <span contenteditable="true" class="editable-txt text-xs font-bold text-ink-300 focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-plat="${escapeHtml(pg.plat)}" onblur="renomearPlatEscopoCarta(this.dataset.id, this.dataset.plat, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear a plataforma">${escapeHtml(pg.plat)}</span>
             <span class="no-print text-[11px]">${BTN_ADD('posts', 'item', pg.plat)}</span>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">${pg.itens.map(linha).join('')}</div>
@@ -4614,7 +4632,7 @@ function renderCarta(ctx){
         corpo = `<div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">${itens.map(linha).join('')}</div>`;
       }
       return `<div class="mb-5 ${sai ? '' : 'no-print'}" data-escopo-grupo="${gr.id}">
-        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-bold mb-1">${gr.nome}</div>
+        <div class="sow-grp mb-1">${gr.nome}</div>
         ${corpo}
       </div>`;
     }).join('');
@@ -4634,20 +4652,61 @@ function renderCarta(ctx){
       body { background: white !important; color: black !important; }
       aside, .topbar-row, #topbar-title, .no-print, button { display: none !important; }
       .carta-wrap { padding: 0 !important; }
-      .carta-card { background: white !important; color: black !important; border-color: #ddd !important; box-shadow: none !important; }
-      .carta-card * { color: black !important; }
+      .carta-card { border: none !important; border-radius: 0 !important; box-shadow: none !important; }
       .editable-num, .editable-txt { border-bottom: none !important; }
     }
     .editable-num, .editable-txt { cursor: text; border-bottom: 1px dashed transparent; transition: border-color .15s ease; }
-    .carta-card:hover .editable-num, .carta-card:hover .editable-txt { border-bottom-color: rgba(255,87,34,.22); }
-    .editable-num:focus, .editable-txt:focus { border-bottom-color: rgba(255,87,34,.7) !important; }
+    /* ===== Identidade visual da SOW (tela e PDF): Snack Purple #4F12E0 · Nacho Yellow #F0D20A · Near-Black #111111 · Off-White #F5F3ED · Lavanda #EDE7FF · apoio: Lilás #8D64F7, Red #E5322D, Amber #F5A91C ===== */
+    .carta-wrap { --sow-ui: #8D64F7; }
+    html[data-theme="light"] .carta-wrap { --sow-ui: #4F12E0; }
+    .sow-ui-acc { color: var(--sow-ui) !important; }
+    .sow-ui-hover:hover { border-color: #8D64F7 !important; }
+    .sow-accent { accent-color: #4F12E0; }
+    .sow-btn-main { background: #4F12E0 !important; color: #fff !important; }
+    .sow-btn-main:hover { background: #4F12E0 !important; filter: brightness(1.12); box-shadow: 0 6px 20px -6px rgba(79,18,224,.55) !important; }
+    .sow-ui-banner { border: 1px solid rgba(141,100,247,.55); background: rgba(141,100,247,.10); }
+    .sow-doc { --ink-100: 17 17 17; --ink-200: 17 17 17; --ink-300: 58 56 52; --ink-400: 98 95 90; --ink-500: 100 97 91; --ink-600: 200 196 186; --ink-700: 214 210 200; --ink-800: 221 217 207; --ink-850: 237 231 255; --ink-900: 255 255 255; --ink-950: 245 243 237;
+      --fx-white-weak: rgba(79,18,224,.05); --border: #DDD9CF; --text: #111111; --muted: #625F5A;
+      background: #F5F3ED !important; color: #111 !important; border: 1px solid #DDD9CF; border-radius: 18px; box-shadow: 0 22px 44px -30px rgba(17,17,17,.45);
+      font-family: 'Inter', system-ui, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .sow-doc .font-display { font-family: 'Inter', system-ui, sans-serif; letter-spacing: -.02em; }
+    .sow-hero { background: #4F12E0; color: #fff; border-radius: 16px; padding: 30px 34px 32px; margin-bottom: 36px; }
+    .sow-logo { display: block; width: 148px; height: auto; margin-bottom: 30px; }
+    .sow-kicker { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #F0D20A; padding-bottom: 8px; border-bottom: 3px solid #F0D20A; }
+    .sow-cliente { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -.035em; margin-top: 16px; color: #fff; }
+    .sow-projeto { font-size: 18px; font-weight: 600; margin-top: 6px; color: #EDE7FF; }
+    .sow-meta { font-size: 12px; margin-top: 14px; color: #EDE7FF; opacity: .85; }
+    .sow-sec { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: #4F12E0; display: flex; align-items: center; gap: 8px; }
+    .sow-sec::before { content: ''; display: inline-block; width: 18px; height: 5px; border-radius: 3px; background: #F0D20A; }
+    .sow-grp { font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #4F12E0; }
+    .sow-doc .sow-acc { color: #4F12E0 !important; }
+    .sow-total { background: #EDE7FF; border: 1px solid rgba(79,18,224,.28); }
+    .sow-total .text-ink-300 { color: #4F12E0 !important; }
+    .sow-fee { background: #4F12E0; border: 1px solid #4F12E0; color: #fff; }
+    .sow-fee .sow-fee-nome { color: #fff !important; }
+    .sow-fee .sow-fee-valor { color: #F0D20A !important; }
+    .sow-fee .text-ink-400 { color: #EDE7FF !important; }
+    .sow-fee .sow-edit-f:focus { background: rgba(255,255,255,.16) !important; }
+    .sow-area { background: #EDE7FF !important; border-left: 4px solid #4F12E0 !important; border-radius: 0 12px 12px 0; }
+    .sow-area-t { color: #4F12E0; text-transform: uppercase; letter-spacing: .06em; font-size: 13px; }
+    .sow-chip { background: #fff; color: #111; border: 1px solid #C9BBF7; }
+    .sow-pct-full { color: #4F12E0; }
+    .sow-pct { color: #625F5A; }
+    .sow-foot { border-top: 1px solid #DDD9CF; }
+    .sow-logo-foot { display: block; margin: 0 auto 12px; width: 86px; height: auto; }
+    .sow-edit-f:focus { background: #EDE7FF; padding-left: 4px; padding-right: 4px; border-radius: 4px; }
+    .sow-doc .text-yellow-400 { color: #111 !important; background: rgba(245,169,28,.26); border-radius: 4px; padding: 1px 6px; }
+    .sow-doc .sow-x:hover { color: #E5322D !important; }
+    .sow-doc .hover\:text-white:hover { color: #4F12E0 !important; }
+    .carta-card:hover .editable-num, .carta-card:hover .editable-txt { border-bottom-color: rgba(79,18,224,.28); }
+    .editable-num:focus, .editable-txt:focus { border-bottom-color: rgba(79,18,224,.7) !important; }
   </style>
   <div class="carta-wrap max-w-4xl mx-auto space-y-4 fade-in">
     <!-- TOOLBAR -->
     <div class="flex items-center justify-between no-print flex-wrap gap-2">
-      <button class="text-sm text-orange hover:text-orange-400 font-semibold" onclick="navigate('detalhe',{id:'${orc.id}'})">← Voltar pro orçamento interno</button>
+      <button class="text-sm sow-ui-acc hover:underline font-semibold" onclick="navigate('detalhe',{id:'${orc.id}'})">← Voltar pro orçamento interno</button>
       <div class="flex items-center gap-2">
-        <button id="btn-gerar-ia" class="btn btn-primary" onclick="gerarCartaIA('${orc.id}')" title="Gerar introdução e sinopses customizadas com Claude">
+        <button id="btn-gerar-ia" class="btn btn-primary sow-btn-main" onclick="gerarCartaIA('${orc.id}')" title="Gerar introdução e sinopses customizadas com Claude">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           ${orc.carta_ia ? 'Regenerar com IA' : 'Personalizar com IA'}
         </button>
@@ -4659,9 +4718,9 @@ function renderCarta(ctx){
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg>
           Limpar edições
         </button>` : ''}
-        <label class="flex items-center gap-2 cursor-pointer bg-ink-900 border border-ink-700 hover:border-orange/40 rounded-lg px-3 py-1.5 transition" title="Alguns clientes exigem ver, outros nao precisam. Voce decide.">
-          <input type="checkbox" ${mostrarAlocacao?'checked':''} class="accent-orange" onchange="toggleMostrarAlocacao('${orc.id}', this.checked)">
-          <span class="text-xs font-semibold ${mostrarAlocacao?'text-orange':'text-ink-300'}">% por cargo</span>
+        <label class="flex items-center gap-2 cursor-pointer bg-ink-900 border border-ink-700 sow-ui-hover rounded-lg px-3 py-1.5 transition" title="Alguns clientes exigem ver, outros nao precisam. Voce decide.">
+          <input type="checkbox" ${mostrarAlocacao?'checked':''} class="sow-accent" onchange="toggleMostrarAlocacao('${orc.id}', this.checked)">
+          <span class="text-xs font-semibold ${mostrarAlocacao?'sow-ui-acc':'text-ink-300'}">% por cargo</span>
         </label>
         <button class="btn btn-ghost" onclick="formalAbrir('${orc.id}')" title="Enviar a SOW em PDF por e-mail">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
@@ -4677,7 +4736,7 @@ function renderCarta(ctx){
         </button>
       </div>
     </div>
-    ${orc.carta_ia ? '<div class="text-[11px] text-azul-400 flex items-center gap-1.5 no-print"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> Texto gerado pelo Claude. Click "Regenerar" pra trocar ou "Voltar ao padrão" pra usar o template.</div>' : ''}
+    ${orc.carta_ia ? '<div class="text-[11px] sow-ui-acc flex items-center gap-1.5 no-print"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> Texto gerado pelo Claude. Click "Regenerar" pra trocar ou "Voltar ao padrão" pra usar o template.</div>' : ''}
     ${hasOverrides ? (()=>{
       const labelsVals = {total:'total', caches:'cachês', producao:'produção', midia:'mídia', impostos:'impostos', fee_snack:'fee Snack'};
       const camposVals = ovr.vals ? Object.keys(ovr.vals).map(k=>labelsVals[k]||k) : [];
@@ -4699,44 +4758,41 @@ function renderCarta(ctx){
           botoesReset.push(`<button class="underline hover:text-white" onclick="salvarOverrideCarta('${orc.id}', 'vals.${k}', null)" title="Voltar ao valor calculado">resetar ${labelsVals[k]||k}</button>`);
         });
       }
-      return `<div class="rounded-lg border border-orange/40 bg-orange/5 px-3 py-2.5 no-print">
-        <div class="text-[12px] text-orange flex items-start gap-2">
+      return `<div class="rounded-lg sow-ui-banner px-3 py-2.5 no-print">
+        <div class="text-[12px] sow-ui-acc flex items-start gap-2">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mt-0.5 flex-shrink-0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <div class="flex-1">
             <strong>Atenção:</strong> esses campos foram editados manualmente e <strong>não recalculam</strong> quando você muda o orçamento interno: <span class="font-bold">${todosLabels.join(', ')}</span>.
-            ${botoesReset.length ? '<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-orange/80">'+botoesReset.join(' · ')+'</div>' : ''}
+            ${botoesReset.length ? '<div class="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] sow-ui-acc">'+botoesReset.join(' · ')+'</div>' : ''}
           </div>
         </div>
       </div>`;
     })() : '<div class="text-[11px] text-ink-500 flex items-center gap-1.5 no-print"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> Dica: click em qualquer texto ou valor pra editar inline.</div>'}
 
     <!-- SOW -->
-    <div class="carta-card card p-10" style="background: linear-gradient(180deg, var(--card-a) 0%, var(--card-b) 100%);">
+    <div class="carta-card sow-doc card p-10">
 
-      <!-- Header -->
-      <div class="text-center mb-8 pb-6 border-b border-ink-800">
-        <div class="inline-flex items-center gap-2 mb-4">
-          <div class="w-9 h-9 rounded-xl grad-snack flex items-center justify-center text-white font-black">S</div>
-          <div class="font-display font-bold text-lg">snack<span class="text-orange">.</span></div>
-        </div>
-        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Proposta comercial</div>
-        <div class="font-display font-bold text-3xl mt-2">${orc.cliente}</div>
-        ${orc.projeto ? `<div class="text-orange text-lg mt-1">${orc.projeto.replace(' (cópia)','')}</div>` : ''}
-        <div class="text-xs text-ink-400 mt-3">${orc.tipo} · ${orc.meses} ${orc.meses===1?'mês':'meses'} · Início ${fmtData(orc.data_inicio)}</div>
+      <!-- Header (identidade Snack: hero Snack Purple + logo oficial SN▶CK com o nacho) -->
+      <div class="sow-hero sow-nobreak">
+        <img class="sow-logo" src="${SOW_LOGO_BRANCO_SRC}" alt="Snack" width="148" height="36">
+        <div class="sow-kicker">Proposta comercial</div>
+        <div class="sow-cliente font-display">${orc.cliente}</div>
+        ${orc.projeto ? `<div class="sow-projeto">${orc.projeto.replace(' (cópia)','')}</div>` : ''}
+        <div class="sow-meta">${orc.tipo} · ${orc.meses} ${orc.meses===1?'mês':'meses'} · Início ${fmtData(orc.data_inicio)}</div>
       </div>
 
       <!-- 1. INVESTIMENTO -->
       <div class="mb-10">
-        <div class="text-[11px] uppercase tracking-widest text-orange font-bold mb-4">1 · Investimento</div>
+        <div class="sow-sec mb-4">1 · Investimento</div>
 
         <!-- TOTAL EM DESTAQUE -->
-        <div class="rounded-xl px-6 py-5 mb-5" style="background: linear-gradient(135deg, rgba(255,87,34,.14), rgba(46,107,255,.10)); border: 1px solid rgba(255,87,34,.32);">
+        <div class="sow-total sow-nobreak rounded-xl px-6 py-5 mb-5">
           <div class="flex items-baseline justify-between">
             <div>
               <div class="text-[11px] uppercase tracking-widest text-ink-300 font-semibold">Investimento total do contrato</div>
               <div class="text-xs text-ink-400 mt-1">${fmtBRL(totalMensal)}/mês × ${orc.meses} ${orc.meses===1?'mês':'meses'}</div>
             </div>
-            <div class="font-display font-black text-4xl tabular-nums text-orange">${editVal('total', totalCarta)}</div>
+            <div class="font-display font-black text-4xl tabular-nums sow-acc">${editVal('total', totalCarta)}</div>
           </div>
         </div>
 
@@ -4747,7 +4803,7 @@ function renderCarta(ctx){
         <div class="space-y-2">
           ${(cachesT>0 && !linhaOculta('caches')) ? `<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
-              <div class="font-semibold text-base">${nomeLinha('caches', (repCache ? ' (Repasse)' : '') + (cachePassThrough ? ' <span class="text-[10px] uppercase tracking-wider text-azul-400 font-bold ml-1">pass-through</span>' : ''))}</div>
+              <div class="font-semibold text-base">${nomeLinha('caches', (repCache ? ' (Repasse)' : '') + (cachePassThrough ? ' <span class="text-[10px] uppercase tracking-wider sow-acc font-bold ml-1">pass-through</span>' : ''))}</div>
               <div class="text-xs text-ink-400 mt-0.5">${(()=>{ const pad = cachePassThrough ? 'Pagos direto pelos creators — não passam pela NF Snack' : CARTA_DESC_PADRAO.caches; return editDesc('caches', escapeHtml(pad), pad); })()}</div>
             </div>
             <div class="flex items-baseline gap-3">
@@ -4792,19 +4848,19 @@ function renderCarta(ctx){
             </div>
           </div>` : ''}
 
-          ${!linhaOculta('fee_snack') ? `<div class="flex items-baseline justify-between py-3.5 px-4 rounded-lg mt-1" style="background: rgba(255,87,34,.08); border: 1px solid rgba(255,87,34,.25);">
+          ${!linhaOculta('fee_snack') ? `<div class="sow-fee sow-nobreak flex items-baseline justify-between py-3.5 px-4 rounded-lg mt-1">
             <div>
-              <div class="font-display font-bold text-base text-orange">${nomeLinha('fee_snack')}</div>
+              <div class="sow-fee-nome font-display font-bold text-base">${nomeLinha('fee_snack')}</div>
               <div class="text-xs text-ink-400 mt-0.5">${editDesc('fee_snack', escapeHtml(CARTA_DESC_PADRAO.fee_snack), CARTA_DESC_PADRAO.fee_snack)}</div>
             </div>
             <div class="flex items-baseline gap-3">
-              <div class="font-display font-bold text-xl tabular-nums text-orange w-36 text-right">${editVal('fee_snack', feeSnackPuro)}</div>
+              <div class="sow-fee-valor font-display font-bold text-xl tabular-nums w-36 text-right">${editVal('fee_snack', feeSnackPuro)}</div>
               ${BTN_X(`ocultarLinhaCarta('${orc.id}','fee_snack',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>` : ''}
 
           <div class="no-print flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 text-[11px] text-ink-400">
-            <button type="button" class="font-semibold text-orange hover:underline" onclick="addExtraCarta('${orc.id}')" title="Adiciona uma linha à composição (o valor sai do Fee Snack padrão)">+ adicionar item</button>
+            <button type="button" class="font-semibold sow-acc hover:underline" onclick="addExtraCarta('${orc.id}')" title="Adiciona uma linha à composição (o valor sai do Fee Snack padrão)">+ adicionar item</button>
             ${ocultasHtml.length ? '<span class="text-ink-500">Excluídos:</span> ' + ocultasHtml.join(' · ') : ''}
           </div>
 
@@ -4817,7 +4873,7 @@ function renderCarta(ctx){
 
       <!-- 2. ESCOPO -->
       <div class="mb-10">
-        <div class="text-[11px] uppercase tracking-widest text-orange font-bold mb-4">2 · Descrição dos Serviços</div>
+        <div class="sow-sec mb-4">2 · Descrição dos Serviços</div>
 
         ${(()=>{
           const introTxt = cartaIntroTexto(orc);
@@ -4831,15 +4887,15 @@ function renderCarta(ctx){
             const sa = slugArea(area);
             const cargosAloc = Object.entries(areasAlocadas[area]).sort(([a],[b])=>a.localeCompare(b));
             const sinopse = ovr.sinopses?.[area] || orc.carta_ia?.sinopses?.[area] || SINOPSES_AREA[area] || 'Time dedicado ao projeto.';
-            return `<div class="row-area-${sa} p-4 rounded-r-lg" style="background: var(--fx-white-weak);">
-              <div class="font-display font-bold text-base">${area === 'GP' ? 'Gestão de Projetos' : area === 'LIDERANÇA' ? 'Liderança' : area}</div>
+            return `<div class="row-area-${sa} sow-area sow-nobreak p-4 rounded-r-lg">
+              <div class="sow-area-t font-display font-bold text-base">${area === 'GP' ? 'Gestão de Projetos' : area === 'LIDERANÇA' ? 'Liderança' : area}</div>
               <p class="text-sm text-ink-200 mt-1.5 leading-relaxed">${editText('sinopses.'+area, sinopse)}</p>
               <div class="mt-2.5 flex flex-wrap gap-1.5">
                 ${cargosAloc.map(([cargo, aloc])=>{
                   const pct = Math.round(aloc*100);
                   const isFull = pct >= 100;
-                  return `<span class="pill pill-ink" style="font-size:11px;">
-                    ${cargo}${mostrarAlocacao ? `<span class="ml-1.5 font-bold ${isFull?'text-orange':'text-azul-400'}">${pct}%</span>` : ''}
+                  return `<span class="pill sow-chip" style="font-size:11px;">
+                    ${cargo}${mostrarAlocacao ? `<span class="ml-1.5 font-bold ${isFull?'sow-pct-full':'sow-pct'}">${pct}%</span>` : ''}
                   </span>`;
                 }).join('')}
               </div>
@@ -4850,7 +4906,8 @@ function renderCarta(ctx){
       </div>
 
       <!-- Footer -->
-      <div class="mt-10 pt-6 border-t border-ink-800 text-center">
+      <div class="sow-foot mt-10 pt-6 text-center">
+        <img class="sow-logo-foot" src="${SOW_LOGO_ROXO_SRC}" alt="Snack" width="86" height="21">
         <div class="text-xs text-ink-400 leading-relaxed max-w-xl mx-auto">
           Proposta válida por 30 dias a partir da data de envio.<br>
           Snack Content · ${fmtData(orc.data)}
