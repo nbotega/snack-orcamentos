@@ -2047,6 +2047,10 @@ function renderNovoOrcamento(ctx) {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
               Carta cliente
             </button>` : ''}
+            ${ctx?.id ? `<button class="btn btn-ghost" onclick="formalAbrir('${ctx.id}')" title="Enviar a Carta Cliente em PDF por e-mail (escolhe destinatários e mensagem antes de enviar)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+              Formalização
+            </button>` : ''}
             <button class="btn btn-ghost" onclick="abrirModalPDF()">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               Exportar PDF
@@ -3570,8 +3574,358 @@ function copiarPrompt(){
 }
 
 function fecharModal(){
+  if (STATE.formal && STATE.formal.envio && STATE.formal.envio.status === 'enviando') return; // Formalização: não fecha no meio do envio
+  if (STATE.formal) formalLiberar();
   document.getElementById('modal-bg').classList.add('hidden');
   document.getElementById('modal-bg').classList.remove('flex');
+}
+
+/* =============================================================
+   FORMALIZAÇÃO (SD-32): envia por e-mail a Carta Cliente em PDF
+   - PDF gerado no navegador a partir do MESMO renderCarta() da tela (com carta_overrides já aplicados) e das mesmas
+     regras de impressão (fundo branco, texto preto, sem botões/controles .no-print): html2canvas + jsPDF, carregados só ao abrir.
+   - Destinatários: usuarios_acesso (a mesma fonte da tela Usuários), só ativos, com busca e chips.
+   - Envio: Edge Function formalizacao-mail (supabase/functions/formalizacao-mail). Ela exige o JWT do usuário, confere no servidor
+     que todo destinatário está no cadastro, limita destinatários/anexo/envios por hora e registra em formalizacao_envios.
+   - Nada é gravado pelo app; sem a função publicada o botão mostra um aviso em vez de quebrar.
+============================================================= */
+const FORMAL_FN = 'formalizacao-mail';
+const FORMAL_MAX_DEST = 20;                 // igual ao limite do servidor
+const FORMAL_MAX_PDF = 5 * 1024 * 1024;     // igual ao limite do servidor
+const FORMAL_PAG_W = 794, FORMAL_PAG_H = 1123, FORMAL_MARGEM = 24;   // A4 a 96 dpi, margem vertical em px
+const FORMAL_LIBS = {
+  html2canvas: { src: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', integrity: 'sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H', pronto: () => !!window.html2canvas, promessa: null },
+  jspdf: { src: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js', integrity: 'sha384-en/ztfPSRkGfME4KIm05joYXynqzUgbsG5nMrj/xEFAHXkeZfO3yMK8QQ+mP7p1/', pronto: () => !!(window.jspdf && window.jspdf.jsPDF), promessa: null },
+};
+const FORMAL_ERROS = {
+  nao_autenticado: 'Sua sessão expirou. Entre de novo na plataforma e tente outra vez.',
+  sem_acesso: 'Seu usuário não está liberado para enviar e-mails pela plataforma.',
+  sem_destinatarios: 'Escolha pelo menos um destinatário.',
+  destinatario_invalido: 'Há um e-mail inválido na lista de destinatários.',
+  assunto_vazio: 'Preencha o assunto.',
+  mensagem_vazia: 'Escreva a mensagem do e-mail.',
+  mensagem_grande: 'A mensagem passou do tamanho máximo (10.000 caracteres).',
+  anexo_invalido: 'O PDF gerado é inválido. Feche e abra a Formalização de novo.',
+  anexo_nao_pdf: 'O anexo não é um PDF válido. Feche e abra a Formalização de novo.',
+  orcamento_nao_encontrado: 'Orçamento não encontrado no banco. Salve o orçamento antes de enviar.',
+  limite_envios: 'Limite de 20 envios por hora atingido. Tente de novo mais tarde.',
+  smtp_nao_configurado: 'O e-mail da plataforma ainda não foi configurado (falta a senha de app do remetente no Supabase).',
+};
+function formalMsgErro(codigo, d){
+  d = d || {};
+  if (codigo === 'muitos_destinatarios') return 'Máximo de ' + (d.max || FORMAL_MAX_DEST) + ' destinatários por envio.';
+  if (codigo === 'anexo_grande') return 'O PDF passou de ' + Math.round((d.max || FORMAL_MAX_PDF) / 1048576) + ' MB. Reduza a carta (menos itens/subitens) e tente de novo.';
+  if (codigo === 'destinatario_nao_cadastrado') return 'Estes e-mails não estão no cadastro de usuários ativos: ' + (d.emails || []).join(', ') + '.';
+  if (codigo === 'falha_envio') return 'O servidor de e-mail recusou o envio' + (d.detalhe ? ': ' + d.detalhe : '.');
+  return FORMAL_ERROS[codigo] || (codigo ? 'Erro no envio (' + codigo + ').' : 'Erro inesperado no envio.');
+}
+async function formalErroFn(error){
+  // supabase-js: FunctionsHttpError traz a Response em error.context; FunctionsFetchError = sem rede
+  const ctx = error && error.context;
+  if (ctx && typeof ctx.json === 'function'){
+    if (ctx.status === 404) return new Error('O envio de Formalização ainda não foi ativado no servidor (função formalizacao-mail não publicada).');
+    let j = null; try { j = await ctx.json(); } catch(e){}
+    if (j && j.error) return new Error(formalMsgErro(j.error, j));
+    return new Error('Erro ' + (ctx.status || '') + ' ao enviar. Tente de novo.');
+  }
+  if (error && /fetch|network|failed to send/i.test(String(error.name || '') + ' ' + String(error.message || ''))) return new Error('Sem conexão com o servidor. Verifique a internet e tente de novo.');
+  return new Error((error && error.message) || 'Erro inesperado no envio.');
+}
+function formalSemAcento(s){ return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+function formalAssuntoPadrao(orc){
+  return ['Formalização', orc.id, orc.cliente, orc.projeto].map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' - ');
+}
+function formalNomeArquivo(orc){
+  const partes = [orc.id, orc.cliente, orc.projeto].map(x => String(x == null ? '' : x).trim()).filter(Boolean);
+  let n = ('Carta Cliente' + (partes.length ? ' - ' + partes.join(' - ') : '')).replace(/[\\/:*?"<>|\r\n\t]+/g, '-').replace(/\s{2,}/g, ' ').trim();
+  return n.slice(0, 120).trim() + '.pdf';
+}
+function formalKB(bytes){ return bytes >= 1048576 ? (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'; }
+/* Quebras de página no PDF: candidatos = y (px) onde dá pra cortar sem atravessar uma linha de texto. Pura (testada sem navegador). */
+function formalQuebras(candidatos, total, util){
+  const c = Array.from(new Set(candidatos.map(Math.round))).filter(y => y > 0 && y < total).sort((a, b) => a - b);
+  const out = [0]; let y = 0;
+  while (total - y > util){
+    const lim = y + util; let melhor = null;
+    for (const x of c){ if (x <= lim && x > y + util * 0.5) melhor = x; }
+    y = melhor == null ? lim : melhor; out.push(y);
+  }
+  out.push(total);
+  return out;
+}
+function formalBordasSeguras(root){
+  const r0 = root.getBoundingClientRect().top; const itens = [];
+  root.querySelectorAll('*').forEach(el => {
+    const d = getComputedStyle(el).display; if (d === 'none' || d === 'inline' || d === 'contents') return;
+    const r = el.getBoundingClientRect(); if (r.height <= 0) return;
+    const filhosBloco = Array.from(el.children).some(f => { const x = getComputedStyle(f).display; return x !== 'inline' && x !== 'none' && x !== 'contents'; });
+    itens.push({ t: r.top - r0, b: r.bottom - r0, h: r.height, folha: !filhosBloco });
+  });
+  const folhas = itens.filter(i => i.folha && i.h < FORMAL_PAG_H * 0.6);
+  return itens.filter(i => i.h <= 400).map(i => i.b).filter(y => !folhas.some(f => f.t + 1 < y && f.b - 1 > y));
+}
+function formalCarregarLib(nome){
+  const L = FORMAL_LIBS[nome];
+  if (L.pronto()) return Promise.resolve();
+  if (L.promessa) return L.promessa;
+  L.promessa = new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    s.src = L.src; s.integrity = L.integrity; s.crossOrigin = 'anonymous';
+    s.onload = () => ok();
+    s.onerror = () => { L.promessa = null; falha(new Error('Não consegui carregar o gerador de PDF. Verifique a internet e tente de novo.')); };
+    document.head.appendChild(s);
+  });
+  return L.promessa;
+}
+/* Mesma carta da tela, com as regras do @media print aplicadas por escopo (a tela de impressão e o PDF saem iguais). */
+function formalMontarRaiz(orc){
+  const root = document.createElement('div');
+  root.id = 'formal-pdf-root'; root.setAttribute('aria-hidden', 'true');
+  root.style.cssText = 'position:absolute;left:0;top:0;width:' + FORMAL_PAG_W + 'px;z-index:-1;pointer-events:none;background:#fff;color:#000;padding:0 24px;box-sizing:border-box';
+  root.innerHTML = '<style>#formal-pdf-root,#formal-pdf-root *{animation:none !important;transition:none !important}'
+    + '#formal-pdf-root .no-print,#formal-pdf-root button{display:none !important}'
+    + '#formal-pdf-root .carta-wrap{padding:0 !important;max-width:none !important}'
+    + '#formal-pdf-root .carta-card{background:#fff !important;color:#000 !important;border:none !important;border-radius:0 !important;box-shadow:none !important}'
+    + '#formal-pdf-root .carta-card *{color:#000 !important}'
+    + '#formal-pdf-root .editable-num,#formal-pdf-root .editable-txt{border-bottom:none !important}</style>' + renderCarta({ id: orc.id });
+  root.querySelectorAll('.no-print, button').forEach(e => e.remove());
+  root.querySelectorAll('[contenteditable]').forEach(e => e.removeAttribute('contenteditable'));
+  root.querySelectorAll('.fade-in').forEach(e => e.classList.remove('fade-in'));
+  return root;
+}
+async function formalGerarPDF(orc){
+  await Promise.all([formalCarregarLib('html2canvas'), formalCarregarLib('jspdf')]);
+  const root = formalMontarRaiz(orc);
+  document.body.appendChild(root);
+  try {
+    if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch(e){} }
+    await new Promise(r => requestAnimationFrame(() => r()));
+    const total = Math.ceil(root.scrollHeight);
+    const util = FORMAL_PAG_H - 2 * FORMAL_MARGEM;
+    const quebras = formalQuebras(formalBordasSeguras(root), total, util);
+    let escala = 2; while (escala > 1 && total * escala > 14000) escala -= 0.5;
+    const canvas = await window.html2canvas(root, { scale: escala, backgroundColor: '#ffffff', useCORS: true, logging: false, width: FORMAL_PAG_W, windowWidth: FORMAL_PAG_W });
+    const k = canvas.width / FORMAL_PAG_W;   // px do canvas por px da página
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
+    const pt = pw / FORMAL_PAG_W;            // pt por px da página
+    for (let i = 0; i + 1 < quebras.length; i++){
+      const y0 = quebras[i], y1 = quebras[i + 1], h = y1 - y0; if (h <= 0) continue;
+      const fatia = document.createElement('canvas'); fatia.width = canvas.width; fatia.height = Math.max(1, Math.round(h * k));
+      const g = fatia.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, fatia.width, fatia.height);
+      g.drawImage(canvas, 0, Math.round(y0 * k), canvas.width, fatia.height, 0, 0, fatia.width, fatia.height);
+      if (i > 0) pdf.addPage('a4', 'p');
+      pdf.addImage(fatia.toDataURL('image/jpeg', 0.92), 'JPEG', 0, FORMAL_MARGEM * pt, pw, h * pt, undefined, 'FAST');
+    }
+    const blob = pdf.output('blob');
+    return { blob, bytes: blob.size, paginas: Math.max(1, quebras.length - 1) };
+  } finally { root.remove(); }
+}
+function formalBlobParaBase64(blob){
+  return new Promise((ok, falha) => {
+    const fr = new FileReader();
+    fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => falha(new Error('Não consegui ler o PDF gerado.'));
+    fr.readAsDataURL(blob);
+  });
+}
+
+/* ---- modal ---- */
+function formalLiberar(){
+  const F = STATE.formal;
+  if (F && F.pdf && F.pdf.url){ try { URL.revokeObjectURL(F.pdf.url); } catch(e){} }
+  STATE.formal = null;
+}
+function formalFechar(){
+  if (STATE.formal && STATE.formal.envio.status === 'enviando') return;
+  fecharModal();
+}
+function formalEl(id){ return document.getElementById(id); }
+async function formalAbrir(id){
+  const orc = (STATE.orcamentos || []).find(o => o.id === id);
+  if (!orc){ alert('Orçamento não encontrado.'); return; }
+  formalLiberar();
+  const F = STATE.formal = {
+    orcId: orc.id, usuarios: null, usuariosErro: '', sel: [], busca: '', listaAberta: false,
+    assunto: formalAssuntoPadrao(orc), corpo: '', pdf: { status: 'gerando', nome: formalNomeArquivo(orc) }, envio: { status: 'idle', msg: '' },
+  };
+  formalEl('modal-content').innerHTML = formalHtml(orc);
+  formalEl('modal-bg').classList.remove('hidden'); formalEl('modal-bg').classList.add('flex');
+  if (!window.__formalCliqueFora){
+    window.__formalCliqueFora = true;
+    document.addEventListener('mousedown', e => { if (STATE.formal && STATE.formal.listaAberta && !(e.target.closest && e.target.closest('#fm-dest-wrap'))) formalLista(false); });
+  }
+  formalCarregarUsuarios();
+  formalPreparaPDF(orc);
+}
+function formalHtml(orc){
+  const F = STATE.formal;
+  return `
+    <div class="flex items-start justify-between mb-4">
+      <div>
+        <div class="font-display font-bold text-lg">Formalização</div>
+        <div class="text-xs text-ink-400 mt-0.5">Envia a Carta Cliente deste orçamento (PDF) por e-mail. Nada é enviado antes de você clicar em Enviar.</div>
+      </div>
+      <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="formalFechar()" aria-label="Fechar">×</button>
+    </div>
+    <div class="space-y-4">
+      <div>
+        <div class="text-xs font-semibold mb-1">Anexo</div>
+        <div id="fm-pdf" class="card p-3 text-sm"></div>
+      </div>
+      <div>
+        <label class="text-xs font-semibold mb-1 block">Destinatários <span class="text-ink-500 font-normal">(usuários da plataforma · até ${FORMAL_MAX_DEST})</span></label>
+        <div id="fm-dest-wrap" class="relative">
+          <div class="input flex flex-wrap items-center gap-1.5 cursor-text" style="min-height:42px;height:auto" onclick="formalEl('fm-busca').focus()">
+            <span id="fm-chips" class="contents"></span>
+            <input id="fm-busca" type="text" autocomplete="off" class="bg-transparent outline-none text-sm flex-1" style="min-width:150px" placeholder="Buscar por nome ou e-mail…" oninput="formalBuscar(this.value)" onfocus="formalLista(true)" onkeydown="formalTecla(event)">
+          </div>
+          <div id="fm-lista" class="hidden absolute left-0 right-0 z-20 mt-1 rounded-lg shadow-2xl overflow-hidden" style="background:var(--surface);border:1px solid var(--border-2)"></div>
+        </div>
+      </div>
+      <div>
+        <label class="text-xs font-semibold mb-1 block" for="fm-assunto">Assunto</label>
+        <input id="fm-assunto" class="input" maxlength="200" value="${escapeHtml(F.assunto)}" oninput="STATE.formal.assunto=this.value">
+      </div>
+      <div>
+        <label class="text-xs font-semibold mb-1 block" for="fm-corpo">Mensagem</label>
+        <textarea id="fm-corpo" class="input" rows="7" maxlength="10000" placeholder="Escreva o texto do e-mail…" oninput="STATE.formal.corpo=this.value"></textarea>
+      </div>
+      <div id="fm-msg"></div>
+      <div class="flex items-center justify-end gap-2">
+        <button class="btn btn-ghost" onclick="formalFechar()">Fechar</button>
+        <button id="fm-enviar" class="btn btn-primary" onclick="formalEnviar()"></button>
+      </div>
+    </div>`;
+}
+function formalSpinner(){ return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="animate-spin inline"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>'; }
+function formalRenderTudo(){ formalRenderPdf(); formalRenderChips(); formalRenderLista(); formalRenderEnvio(); }
+function formalRenderPdf(){
+  const F = STATE.formal, el = formalEl('fm-pdf'); if (!F || !el) return;
+  const p = F.pdf;
+  if (p.status === 'gerando') el.innerHTML = `<div class="flex items-center gap-2 text-ink-300">${formalSpinner()} Gerando o PDF da Carta Cliente…</div><div class="text-xs text-ink-500 mt-1 break-all">${escapeHtml(p.nome)}</div>`;
+  else if (p.status === 'erro') el.innerHTML = `<div class="text-red-400">${escapeHtml(p.msg || 'Não foi possível gerar o PDF.')}</div><button class="btn btn-ghost text-xs mt-2" onclick="formalPreparaPDF()">Tentar de novo</button>`;
+  else el.innerHTML = `<div class="flex items-center justify-between gap-3 flex-wrap"><div class="min-w-0"><div class="font-semibold break-all" id="fm-pdf-nome">📎 ${escapeHtml(p.nome)}</div><div class="text-xs text-ink-500 mt-0.5">${formalKB(p.bytes)} · ${p.paginas} página${p.paginas > 1 ? 's' : ''} · gerado agora com as edições atuais da carta</div></div><a id="fm-pdf-link" class="btn btn-ghost text-xs" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Pré-visualizar</a></div>`;
+}
+async function formalPreparaPDF(orc){
+  const F = STATE.formal; if (!F) return;
+  orc = orc || (STATE.orcamentos || []).find(o => o.id === F.orcId);
+  if (F.pdf && F.pdf.url){ try { URL.revokeObjectURL(F.pdf.url); } catch(e){} }
+  F.pdf = { status: 'gerando', nome: formalNomeArquivo(orc) }; formalRenderPdf(); formalRenderEnvio();
+  try {
+    const r = await formalGerarPDF(orc);
+    if (STATE.formal !== F) return;   // modal fechado enquanto gerava
+    if (r.bytes > FORMAL_MAX_PDF) throw new Error('O PDF ficou com ' + formalKB(r.bytes) + ' e o limite é ' + formalKB(FORMAL_MAX_PDF) + '. Reduza a carta (menos itens/subitens) e tente de novo.');
+    F.pdf = { status: 'pronto', nome: formalNomeArquivo(orc), blob: r.blob, bytes: r.bytes, paginas: r.paginas, url: URL.createObjectURL(r.blob) };
+  } catch(e){
+    if (STATE.formal !== F) return;
+    F.pdf = { status: 'erro', nome: formalNomeArquivo(orc), msg: (e && e.message) || 'Não foi possível gerar o PDF.' };
+  }
+  formalRenderPdf(); formalRenderEnvio();
+}
+async function formalCarregarUsuarios(){
+  const F = STATE.formal; if (!F) return;
+  try {
+    const { data, error } = await sb.from('usuarios_acesso').select('email, nome, ativo').order('nome');
+    if (error) throw error;
+    if (STATE.formal !== F) return;
+    F.usuarios = (data || []).filter(u => u && u.email && u.ativo !== false)
+      .map(u => ({ email: String(u.email).trim().toLowerCase(), nome: String(u.nome || '').trim() }))
+      .sort((a, b) => (a.nome || a.email).localeCompare(b.nome || b.email, 'pt-BR'));
+  } catch(e){
+    if (STATE.formal !== F) return;
+    F.usuarios = []; F.usuariosErro = 'Não consegui carregar a lista de usuários: ' + ((e && e.message) || 'erro');
+  }
+  formalRenderChips(); formalRenderLista();
+}
+function formalRotulo(email){
+  const u = ((STATE.formal && STATE.formal.usuarios) || []).find(x => x.email === email);
+  return u && u.nome ? u.nome : email;
+}
+function formalRenderChips(){
+  const F = STATE.formal, el = formalEl('fm-chips'); if (!F || !el) return;
+  el.innerHTML = F.sel.map(e => `<span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs" style="background:rgba(255,87,34,.15);color:rgb(var(--ink-100))" title="${escapeHtml(e)}"><span class="truncate" style="max-width:180px">${escapeHtml(formalRotulo(e))}</span><button type="button" class="leading-none opacity-70 hover:opacity-100" data-email="${escapeHtml(e)}" onclick="formalToggle(this.dataset.email)" aria-label="Remover ${escapeHtml(formalRotulo(e))}">×</button></span>`).join('');
+}
+function formalFiltrados(){
+  const F = STATE.formal; const q = formalSemAcento(F.busca).trim();
+  return (F.usuarios || []).filter(u => !q || formalSemAcento(u.nome).includes(q) || formalSemAcento(u.email).includes(q));
+}
+function formalRenderLista(){
+  const F = STATE.formal, el = formalEl('fm-lista'); if (!F || !el) return;
+  el.classList.toggle('hidden', !F.listaAberta);
+  if (!F.listaAberta) return;
+  if (F.usuarios === null){ el.innerHTML = '<div class="text-xs text-ink-500 px-3 py-2">Carregando usuários…</div>'; return; }
+  if (F.usuariosErro){ el.innerHTML = `<div class="text-xs text-red-400 px-3 py-2">${escapeHtml(F.usuariosErro)}</div>`; return; }
+  const lista = formalFiltrados();
+  el.innerHTML = '<div class="max-h-56 overflow-y-auto py-1" role="listbox" aria-multiselectable="true">' + (lista.length ? lista.map(u => {
+    const on = F.sel.includes(u.email);
+    return `<div role="option" aria-selected="${on}" class="fm-op flex items-center gap-2 text-sm px-3 py-1.5 cursor-pointer hover:bg-white/5" data-email="${escapeHtml(u.email)}" onmousedown="event.preventDefault()" onclick="formalToggle(this.dataset.email)"><span style="width:14px;display:inline-block">${on ? '✓' : ''}</span><span class="truncate">${escapeHtml(u.nome || u.email)}</span>${u.nome ? `<span class="text-xs text-ink-500 truncate">${escapeHtml(u.email)}</span>` : ''}</div>`;
+  }).join('') : '<div class="text-xs text-ink-500 px-3 py-2">Nenhum usuário encontrado.</div>') + '</div>';
+}
+function formalLista(abrir){
+  const F = STATE.formal; if (!F) return;
+  F.listaAberta = !!abrir; formalRenderLista();
+}
+function formalBuscar(v){
+  const F = STATE.formal; if (!F) return;
+  F.busca = v; F.listaAberta = true; formalRenderLista();
+}
+function formalToggle(email){
+  const F = STATE.formal; if (!F) return;
+  email = String(email || '').trim().toLowerCase();
+  const i = F.sel.indexOf(email);
+  if (i >= 0) F.sel.splice(i, 1);
+  else {
+    if (F.sel.length >= FORMAL_MAX_DEST){ F.envio = { status: 'erro', msg: 'Máximo de ' + FORMAL_MAX_DEST + ' destinatários por envio.' }; formalRenderEnvio(); return; }
+    F.sel.push(email);
+    if (F.envio.status === 'erro' && /Máximo de/.test(F.envio.msg)) F.envio = { status: 'idle', msg: '' };
+  }
+  formalRenderChips(); formalRenderLista(); formalRenderEnvio();
+}
+function formalTecla(ev){
+  const F = STATE.formal; if (!F) return;
+  if (ev.key === 'Enter'){ ev.preventDefault(); const l = formalFiltrados(); if (l.length) formalToggle(l[0].email); const b = formalEl('fm-busca'); if (b){ b.value = ''; F.busca = ''; formalRenderLista(); } }
+  else if (ev.key === 'Backspace' && !formalEl('fm-busca').value && F.sel.length){ F.sel.pop(); formalRenderChips(); formalRenderLista(); formalRenderEnvio(); }
+  else if (ev.key === 'Escape' && F.listaAberta){ ev.stopPropagation(); formalLista(false); }
+}
+function formalValidar(){
+  const F = STATE.formal;
+  if (F.pdf.status !== 'pronto') return 'Aguarde o PDF da carta ficar pronto.';
+  if (!F.sel.length) return 'Escolha pelo menos um destinatário.';
+  if (F.sel.length > FORMAL_MAX_DEST) return 'Máximo de ' + FORMAL_MAX_DEST + ' destinatários por envio.';
+  if (!String(F.assunto || '').trim()) return 'Preencha o assunto.';
+  if (!String(F.corpo || '').trim()) return 'Escreva a mensagem do e-mail.';
+  return '';
+}
+function formalRenderEnvio(){
+  const F = STATE.formal; if (!F) return;
+  const msg = formalEl('fm-msg'), btn = formalEl('fm-enviar'); if (!msg || !btn) return;
+  const e = F.envio;
+  msg.innerHTML = e.status === 'ok' ? `<div class="rounded-lg px-3 py-2 text-sm" style="background:rgba(34,197,94,.12);color:#4ade80" role="status">✓ ${escapeHtml(e.msg)}</div>`
+    : e.status === 'erro' ? `<div class="rounded-lg px-3 py-2 text-sm" style="background:rgba(239,68,68,.12);color:#f87171" role="alert">${escapeHtml(e.msg)}</div>` : '';
+  btn.disabled = e.status === 'enviando' || F.pdf.status !== 'pronto';
+  btn.innerHTML = e.status === 'enviando' ? formalSpinner() + ' Enviando…' : e.status === 'ok' ? 'Enviar novamente' : 'Enviar';
+}
+async function formalEnviar(){
+  const F = STATE.formal; if (!F || F.envio.status === 'enviando') return;
+  const falta = formalValidar();
+  if (falta){ F.envio = { status: 'erro', msg: falta }; formalRenderEnvio(); return; }
+  F.envio = { status: 'enviando', msg: '' }; formalRenderEnvio();
+  try {
+    const pdfBase64 = await formalBlobParaBase64(F.pdf.blob);
+    const { data, error } = await sb.functions.invoke(FORMAL_FN, { body: {
+      orcamentoId: F.orcId, para: F.sel.slice(), assunto: String(F.assunto).trim(), texto: String(F.corpo).trim(), arquivo: F.pdf.nome, pdfBase64,
+    } });
+    if (error) throw await formalErroFn(error);
+    if (!data || data.ok !== true) throw new Error(formalMsgErro(data && data.error, data));
+    if (STATE.formal !== F) return;
+    F.envio = { status: 'ok', msg: 'E-mail enviado para ' + F.sel.length + (F.sel.length > 1 ? ' pessoas.' : ' pessoa.') };
+  } catch(e){
+    if (STATE.formal !== F) return;
+    F.envio = { status: 'erro', msg: (e && e.message) || 'Erro inesperado no envio.' };
+  }
+  formalRenderEnvio();
 }
 
 /* =============================================================
@@ -4273,6 +4627,10 @@ function renderCarta(ctx){
           <input type="checkbox" ${mostrarAlocacao?'checked':''} class="accent-orange" onchange="toggleMostrarAlocacao('${orc.id}', this.checked)">
           <span class="text-xs font-semibold ${mostrarAlocacao?'text-orange':'text-ink-300'}">% por cargo</span>
         </label>
+        <button class="btn btn-ghost" onclick="formalAbrir('${orc.id}')" title="Enviar esta carta em PDF por e-mail">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          Formalização
+        </button>
         <button class="btn btn-ghost" onclick="window.print()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
           Imprimir / PDF
