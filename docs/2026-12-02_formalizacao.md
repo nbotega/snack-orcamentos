@@ -15,6 +15,9 @@
 - Remetente: a conta SMTP da plataforma; `Reply-To` = quem enviou.
 - Credenciais só em secrets da função; nada no repositório.
 
+## Transporte de e-mail (nodemailer, não denomailer)
+A função envia por SMTP com **nodemailer** (`supabase/functions/formalizacao-mail/smtp.ts`). O denomailer 1.6.0 (usado pelo `sc-mail`) quebra o MIME quando o **assunto tem acento e passa de ~74 caracteres codificados**: ele usa o codificador de *corpo* (quoted-printable com quebra `=\r\n` a cada 74 caracteres, até no meio de `=c3=a7`) no *cabeçalho* `Subject`; a linha de continuação fica sem espaço no começo, o cliente de e-mail acha que os cabeçalhos terminaram ali e mostra From/To/Date, os boundaries, o texto, o HTML e o PDF em base64 como corpo da mensagem. O nome do anexo também saía cru (acento e espaço sem aspas). Assuntos curtos do `sc-mail` escapam do problema; o `sc-mail` não foi alterado.
+
 ## Registro de envios
 Migração `migrations/2026-12-02_formalizacao_envios.sql`: tabela `formalizacao_envios` (quem, quando, para quem, assunto, nome/tamanho do anexo, status, erro). Não guarda o PDF nem o texto. Só a função (service role) grava; só administradores leem; ninguém altera ou apaga pelo app. Sem a migração o envio funciona (o limite por hora fica sem contagem e o registro não é gravado — a resposta traz `registrado:false`).
 
