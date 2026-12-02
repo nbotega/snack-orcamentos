@@ -1,7 +1,7 @@
-# Formalização (SD-32) — e-mail com a Carta Cliente em PDF
+# Formalização (SD-32) — e-mail com a SOW em PDF
 
 ## Como funciona
-1. Botão **Formalização** na tela do orçamento (ao lado de "Carta cliente") e na barra da própria carta.
+1. Botão **Formalização** na tela do orçamento (ao lado de "SOW") e na barra da própria carta.
 2. O modal gera o PDF **no navegador**, a partir do mesmo `renderCarta()` da tela (com os `carta_overrides` já aplicados: valores, introdução, escopo, itens, subitens, nomes de linha) e das mesmas regras do `@media print` (fundo branco, texto preto, sem botões). Bibliotecas `html2canvas` e `jsPDF`, carregadas só ao abrir o modal, com SRI. O nome do arquivo e o link de pré-visualização aparecem no modal.
 3. Destinatários: lista de `usuarios_acesso` (a mesma da tela Usuários), só usuários ativos, com busca (sem acento) e chips. Máximo de 20.
 4. Assunto vem pronto: `Formalização - {nº do orçamento/JOB} - {cliente} - {projeto}` (editável). Mensagem em texto livre (obrigatória).
@@ -29,3 +29,9 @@ Migração `migrations/2026-12-02_formalizacao_envios.sql`: tabela `formalizacao
 
 ## Teste sem enviar e-mail
 `POST /functions/v1/formalizacao-mail` com `"dryRun": true` no corpo valida tudo (login, destinatários, limites, PDF) e responde `{ok:true,dryRun:true}` sem enviar nem registrar. A tela nunca manda `dryRun`.
+
+## SOW (antiga "Carta Cliente") — 02/12
+- "Carta Cliente" / "Carta pro Cliente" / "carta" passam a **SOW** em todo o texto visível (botões, título da tela, tooltips, mensagens, modal de Formalização, "Premissas"). Nomes internos (`renderCarta`, `carta_overrides`, rota `carta`, coluna `carta_ia`) **não mudaram**.
+- Anexo do e-mail: `SOW-<número do orçamento>.pdf` (ex.: `SOW-C31894.pdf`). "Imprimir / PDF" também sugere `SOW-<número>` (document.title durante a impressão); o PDF gerado para o e-mail leva `title = SOW-<número>` nos metadados.
+- Rodapé do e-mail (HTML **e** texto), frase exata: `Enviado por <nome> <<email>> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Não responda esse email.` (nome/e-mail de quem enviou). `Reply-To` continua = quem enviou.
+- **Frase embaixo de cada item da SOW editável** (Cachês, Produção, Mídia, Impostos, Fee Snack; itens adicionados à mão têm "+ frase"). Fica em `orcamentos.carta_overrides.descricoes[campo]` (item extra: `extras[].desc`) — jsonb que já existe, **sem migration**. Sem a chave, mostra o padrão (orçamentos antigos não mudam). Apagar o texto ou voltar ao padrão remove o override. "Limpar edições" também zera as frases.

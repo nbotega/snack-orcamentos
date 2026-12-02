@@ -386,11 +386,11 @@ let PREMISSAS = {
   margem_min: 0.20, margem_ideal: 0.30,
   overhead_fixo_mensal: 600000, // overhead estrutural real da Snack: aluguel, ferramentas, BI, contabilidade, etc
   margem_upsell: 0.40,
-  imposto_carta: 0.1425  // imposto mostrado na carta pro cliente (≠ do imposto interno)
+  imposto_carta: 0.1425  // imposto mostrado na SOW (≠ do imposto interno)
   // Heads agora são cargos do squad — não há mais % automático.
 };
 
-// Sinopses fixas por área — usadas na carta pro cliente
+// Sinopses fixas por área — usadas na SOW
 const SINOPSES_AREA = {
   'HEADS': 'Diretores sêniores alocados estrategicamente no seu projeto pra garantir consistência criativa, calibre estratégico e qualidade da entrega.',
   'LIDERANÇA': 'Diretores sêniores alocados estrategicamente no seu projeto pra garantir consistência criativa, calibre estratégico e qualidade da entrega.',
@@ -934,7 +934,7 @@ const VIEW_TITLES = {
   dashboard:'Dashboard', orcamentos:'Orçamentos', novo:'Novo Orçamento',
   comparador:'Comparador de Cenários', clientes:'Clientes',
   premissas:'Premissas', cargos:'Cargos & Salários', tipos:'Tipos de Orçamento',
-  detalhe:'Orçamento', cliente:'Cliente', carta:'Carta pro Cliente',
+  detalhe:'Orçamento', cliente:'Cliente', carta:'SOW',
   custos:'Custos & Pagamentos', 'custos-job':'Custos por Job',
   'nota-rapida':'Nota Rápida',
   'relatorio-mensal':'Relatório de Custos',
@@ -2045,9 +2045,9 @@ function renderNovoOrcamento(ctx) {
             </button>` : ''}
             ${ctx?.id ? `<button class="btn btn-secondary" onclick="navigate('carta',{id:'${ctx.id}'})" title="Visão da proposta pro cliente — limpa, sem custos internos">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-              Carta cliente
+              SOW
             </button>` : ''}
-            ${ctx?.id ? `<button class="btn btn-ghost" onclick="formalAbrir('${ctx.id}')" title="Enviar a Carta Cliente em PDF por e-mail (escolhe destinatários e mensagem antes de enviar)">
+            ${ctx?.id ? `<button class="btn btn-ghost" onclick="formalAbrir('${ctx.id}')" title="Enviar a SOW em PDF por e-mail (escolhe destinatários e mensagem antes de enviar)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
               Formalização
             </button>` : ''}
@@ -2290,7 +2290,7 @@ function renderNovoOrcamento(ctx) {
           <div class="w-7 h-7 rounded-lg bg-yellow-500/15 border border-yellow-500/30 flex items-center justify-center text-yellow-400 text-sm font-bold">!</div>
           Observações internas
         </div>
-        <p class="text-xs text-ink-400 mb-3 ml-10">Anotações livres pra uso interno da Snack — contexto da negociação, pendências, riscos, alertas pra diretoria. <strong>Não aparece na carta cliente.</strong></p>
+        <p class="text-xs text-ink-400 mb-3 ml-10">Anotações livres pra uso interno da Snack — contexto da negociação, pendências, riscos, alertas pra diretoria. <strong>Não aparece na SOW.</strong></p>
         <textarea id="i-observacoes" class="input w-full" rows="4" placeholder="Ex: cliente pediu desconto de 10%, vou aceitar só se incluir Always-On em 2027. CFO precisa aprovar antes de enviar." oninput="onChange('observacoes', this.value)">${(orc.observacoes||'').replace(/</g,'&lt;')}</textarea>
       </div>
 
@@ -2483,7 +2483,7 @@ const PLATAFORMAS = [
     itens:[ ['threads_posts','Posts'] ] },
 ];
 
-/* Relatórios & Planejamento: [chave, rótulo na tela do orçamento, rótulo na Carta Cliente] */
+/* Relatórios & Planejamento: [chave, rótulo na tela do orçamento, rótulo na SOW] */
 const VOL_RELATORIOS = [
   ['sentimento','Sentimento','Relatório de Sentimento'],
   ['midia','Mídia','Relatório de Mídia'],
@@ -2492,7 +2492,7 @@ const VOL_RELATORIOS = [
   ['plano_editorial','Plano editorial','Plano Editorial'],
   ['planejamento_campanha','Planejamento de campanha','Planejamento de Campanha'],
 ];
-/* Os 3 grupos da Volumetria (tela do orçamento e Carta Cliente). Mapeamento dos campos de orc.volumetria:
+/* Os 3 grupos da Volumetria (tela do orçamento e SOW). Mapeamento dos campos de orc.volumetria:
      Posts Originais (por plataforma) ← posts_originais.* (13 campos, ver PLATAFORMAS)
      Reposts                          ← reposts  +  responding (Responding não é post original nem relatório: fica junto de Reposts)
      Relatórios & Planejamento        ← relatorios.* (6 campos, ver VOL_RELATORIOS) */
@@ -3581,7 +3581,7 @@ function fecharModal(){
 }
 
 /* =============================================================
-   FORMALIZAÇÃO (SD-32): envia por e-mail a Carta Cliente em PDF
+   FORMALIZAÇÃO (SD-32): envia por e-mail a SOW em PDF
    - PDF gerado no navegador a partir do MESMO renderCarta() da tela (com carta_overrides já aplicados) e das mesmas
      regras de impressão (fundo branco, texto preto, sem botões/controles .no-print): html2canvas + jsPDF, carregados só ao abrir.
    - Destinatários: usuarios_acesso (a mesma fonte da tela Usuários), só ativos, com busca e chips.
@@ -3614,7 +3614,7 @@ const FORMAL_ERROS = {
 function formalMsgErro(codigo, d){
   d = d || {};
   if (codigo === 'muitos_destinatarios') return 'Máximo de ' + (d.max || FORMAL_MAX_DEST) + ' destinatários por envio.';
-  if (codigo === 'anexo_grande') return 'O PDF passou de ' + Math.round((d.max || FORMAL_MAX_PDF) / 1048576) + ' MB. Reduza a carta (menos itens/subitens) e tente de novo.';
+  if (codigo === 'anexo_grande') return 'O PDF passou de ' + Math.round((d.max || FORMAL_MAX_PDF) / 1048576) + ' MB. Reduza a SOW (menos itens/subitens) e tente de novo.';
   if (codigo === 'destinatario_nao_cadastrado') return 'Estes e-mails não estão no cadastro de usuários ativos: ' + (d.emails || []).join(', ') + '.';
   if (codigo === 'falha_envio') return 'O servidor de e-mail recusou o envio' + (d.detalhe ? ': ' + d.detalhe : '.');
   return FORMAL_ERROS[codigo] || (codigo ? 'Erro no envio (' + codigo + ').' : 'Erro inesperado no envio.');
@@ -3636,9 +3636,9 @@ function formalAssuntoPadrao(orc){
   return ['Formalização', orc.id, orc.cliente, orc.projeto].map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' - ');
 }
 function formalNomeArquivo(orc){
-  const partes = [orc.id, orc.cliente, orc.projeto].map(x => String(x == null ? '' : x).trim()).filter(Boolean);
-  let n = ('Carta Cliente' + (partes.length ? ' - ' + partes.join(' - ') : '')).replace(/[\\/:*?"<>|\r\n\t]+/g, '-').replace(/\s{2,}/g, ' ').trim();
-  return n.slice(0, 120).trim() + '.pdf';
+  // SOW-<número>.pdf (o mesmo nome sugerido ao imprimir a SOW em PDF pelo navegador)
+  const num = String(orc.id == null ? '' : orc.id).replace(/[\\/:*?"<>|\r\n\t\s]+/g, '-').replace(/^-+|-+$/g, '');
+  return ('SOW' + (num ? '-' + num : '')).slice(0, 120) + '.pdf';
 }
 function formalKB(bytes){ return bytes >= 1048576 ? (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'; }
 /* Quebras de página no PDF: candidatos = y (px) onde dá pra cortar sem atravessar uma linha de texto. Pura (testada sem navegador). */
@@ -3677,7 +3677,7 @@ function formalCarregarLib(nome){
   });
   return L.promessa;
 }
-/* Mesma carta da tela, com as regras do @media print aplicadas por escopo (a tela de impressão e o PDF saem iguais). */
+/* Mesma SOW da tela, com as regras do @media print aplicadas por escopo (a tela de impressão e o PDF saem iguais). */
 function formalMontarRaiz(orc){
   const root = document.createElement('div');
   root.id = 'formal-pdf-root'; root.setAttribute('aria-hidden', 'true');
@@ -3708,6 +3708,7 @@ async function formalGerarPDF(orc){
     const k = canvas.width / FORMAL_PAG_W;   // px do canvas por px da página
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+    try { pdf.setProperties({ title: formalNomeArquivo(orc).replace(/\.pdf$/, ''), subject: 'SOW', creator: 'Snack Orçamentos' }); } catch(e){}
     const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight();
     const pt = pw / FORMAL_PAG_W;            // pt por px da página
     for (let i = 0; i + 1 < quebras.length; i++){
@@ -3765,7 +3766,7 @@ function formalHtml(orc){
     <div class="flex items-start justify-between mb-4">
       <div>
         <div class="font-display font-bold text-lg">Formalização</div>
-        <div class="text-xs text-ink-400 mt-0.5">Envia a Carta Cliente deste orçamento (PDF) por e-mail. Nada é enviado antes de você clicar em Enviar.</div>
+        <div class="text-xs text-ink-400 mt-0.5">Envia a SOW deste orçamento (PDF) por e-mail. Nada é enviado antes de você clicar em Enviar.</div>
       </div>
       <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="formalFechar()" aria-label="Fechar">×</button>
     </div>
@@ -3804,9 +3805,9 @@ function formalRenderTudo(){ formalRenderPdf(); formalRenderChips(); formalRende
 function formalRenderPdf(){
   const F = STATE.formal, el = formalEl('fm-pdf'); if (!F || !el) return;
   const p = F.pdf;
-  if (p.status === 'gerando') el.innerHTML = `<div class="flex items-center gap-2 text-ink-300">${formalSpinner()} Gerando o PDF da Carta Cliente…</div><div class="text-xs text-ink-500 mt-1 break-all">${escapeHtml(p.nome)}</div>`;
+  if (p.status === 'gerando') el.innerHTML = `<div class="flex items-center gap-2 text-ink-300">${formalSpinner()} Gerando o PDF da SOW…</div><div class="text-xs text-ink-500 mt-1 break-all">${escapeHtml(p.nome)}</div>`;
   else if (p.status === 'erro') el.innerHTML = `<div class="text-red-400">${escapeHtml(p.msg || 'Não foi possível gerar o PDF.')}</div><button class="btn btn-ghost text-xs mt-2" onclick="formalPreparaPDF()">Tentar de novo</button>`;
-  else el.innerHTML = `<div class="flex items-center justify-between gap-3 flex-wrap"><div class="min-w-0"><div class="font-semibold break-all" id="fm-pdf-nome">📎 ${escapeHtml(p.nome)}</div><div class="text-xs text-ink-500 mt-0.5">${formalKB(p.bytes)} · ${p.paginas} página${p.paginas > 1 ? 's' : ''} · gerado agora com as edições atuais da carta</div></div><a id="fm-pdf-link" class="btn btn-ghost text-xs" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Pré-visualizar</a></div>`;
+  else el.innerHTML = `<div class="flex items-center justify-between gap-3 flex-wrap"><div class="min-w-0"><div class="font-semibold break-all" id="fm-pdf-nome">📎 ${escapeHtml(p.nome)}</div><div class="text-xs text-ink-500 mt-0.5">${formalKB(p.bytes)} · ${p.paginas} página${p.paginas > 1 ? 's' : ''} · gerado agora com as edições atuais da SOW</div></div><a id="fm-pdf-link" class="btn btn-ghost text-xs" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Pré-visualizar</a></div>`;
 }
 async function formalPreparaPDF(orc){
   const F = STATE.formal; if (!F) return;
@@ -3816,7 +3817,7 @@ async function formalPreparaPDF(orc){
   try {
     const r = await formalGerarPDF(orc);
     if (STATE.formal !== F) return;   // modal fechado enquanto gerava
-    if (r.bytes > FORMAL_MAX_PDF) throw new Error('O PDF ficou com ' + formalKB(r.bytes) + ' e o limite é ' + formalKB(FORMAL_MAX_PDF) + '. Reduza a carta (menos itens/subitens) e tente de novo.');
+    if (r.bytes > FORMAL_MAX_PDF) throw new Error('O PDF ficou com ' + formalKB(r.bytes) + ' e o limite é ' + formalKB(FORMAL_MAX_PDF) + '. Reduza a SOW (menos itens/subitens) e tente de novo.');
     F.pdf = { status: 'pronto', nome: formalNomeArquivo(orc), blob: r.blob, bytes: r.bytes, paginas: r.paginas, url: URL.createObjectURL(r.blob) };
   } catch(e){
     if (STATE.formal !== F) return;
@@ -3891,7 +3892,7 @@ function formalTecla(ev){
 }
 function formalValidar(){
   const F = STATE.formal;
-  if (F.pdf.status !== 'pronto') return 'Aguarde o PDF da carta ficar pronto.';
+  if (F.pdf.status !== 'pronto') return 'Aguarde o PDF da SOW ficar pronto.';
   if (!F.sel.length) return 'Escolha pelo menos um destinatário.';
   if (F.sel.length > FORMAL_MAX_DEST) return 'Máximo de ' + FORMAL_MAX_DEST + ' destinatários por envio.';
   if (!String(F.assunto || '').trim()) return 'Preencha o assunto.';
@@ -4166,9 +4167,9 @@ function toggleFiltroClientesStatus(s){
 }
 
 /* =============================================================
-   VIEW: CARTA PRO CLIENTE
+   VIEW: SOW (antiga Carta pro Cliente)
 ============================================================= */
-/* Valores da carta pro cliente (tela e "Copiar texto" usam esta mesma conta).
+/* Valores da SOW (tela e "Copiar texto" usam esta mesma conta).
    Imposto da carta (14,25%) incide sobre a Receita Bruta MENOS os custos marcados como repasse
    (ex.: 100.000 com 40.000 de repasse → 14,25% sobre 60.000). Não mexe no imposto interno (calcular()). */
 function cartaValores(orc){
@@ -4201,7 +4202,7 @@ function cartaValores(orc){
            repasseT, deducaoImposto, baseImposto, impostoPctCarta, impostoCarta, feeSnackPuro, extrasT };
 }
 
-/* ---- Composição editável da Carta Cliente (seção 1 · Investimento) ----
+/* ---- Composição editável da SOW (seção 1 · Investimento) ----
    Tudo fica em orcamentos.carta_overrides (jsonb existente), só com chaves NOVAS e opcionais; cartas antigas não têm
    nenhuma delas e abrem iguais. Nada disso altera caches/producao/midia nem os *_itens do orçamento de origem.
      rotulos: { caches|producao|midia|impostos|fee_snack: "nome" }   renomeia a linha
@@ -4246,6 +4247,13 @@ function cartaLinhaRotulo(orc, campo){
   const r = ((orc.carta_overrides || {}).rotulos || {})[campo];
   return (typeof r === 'string' && r.trim()) ? r.trim() : null;
 }
+/* Frase padrão embaixo de cada item da composição. Editada -> carta_overrides.descricoes[campo] (jsonb existente, sem migration);
+   sem a chave, mostra o padrão (orçamentos antigos não mudam). Itens adicionados à mão guardam em extras[].desc. */
+const CARTA_DESC_PADRAO = { caches:'Investimento em creators / talentos', producao:'Custos de produção audiovisual', midia:'Investimento em mídia paga', fee_snack:'Gestão estratégica, criativa e operacional' };
+function cartaDescOverride(orc, campo){
+  const r = ((orc.carta_overrides || {}).descricoes || {})[campo];
+  return (typeof r === 'string' && r.trim()) ? r.trim() : null;
+}
 function cartaLinhaOculta(orc, campo){
   return !!((orc.carta_overrides || {}).ocultos || {})[campo];
 }
@@ -4257,7 +4265,7 @@ async function cartaMutar(id, fn){
   if (!orc.carta_overrides) orc.carta_overrides = {};
   const ovr = orc.carta_overrides;
   fn(ovr, orc);
-  ['rotulos','ocultos','subitens'].forEach(k=>{ if (ovr[k] && typeof ovr[k] === 'object' && !Object.keys(ovr[k]).length) delete ovr[k]; });
+  ['rotulos','ocultos','subitens','descricoes'].forEach(k=>{ if (ovr[k] && typeof ovr[k] === 'object' && !Object.keys(ovr[k]).length) delete ovr[k]; });
   if (Array.isArray(ovr.extras) && !ovr.extras.length) delete ovr.extras;
   await salvarOrcamentoSupabase(orc);
   navigate('carta', { id });
@@ -4272,6 +4280,16 @@ async function editarRotuloCarta(id, campo, texto, base){
   await cartaMutar(id, ovr=>{
     if (!ovr.rotulos) ovr.rotulos = {};
     if (!t || t === CARTA_LINHAS_PADRAO[campo]) delete ovr.rotulos[campo]; else ovr.rotulos[campo] = t;
+  });
+}
+async function editarDescCarta(id, campo, texto, base){
+  const norm = x => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
+  const orc = STATE.orcamentos.find(o=>o.id===id); if (!orc) return;
+  const t = norm(texto);
+  if (t === norm(cartaDescOverride(orc, campo) || base)) return; // nada mudou: não grava
+  await cartaMutar(id, ovr=>{
+    if (!ovr.descricoes) ovr.descricoes = {};
+    if (!t || t === norm(base)) delete ovr.descricoes[campo]; else ovr.descricoes[campo] = t;
   });
 }
 async function ocultarLinhaCarta(id, campo, ocultar){
@@ -4294,6 +4312,10 @@ async function editarExtraCarta(id, xid, campo, texto){
     if (n === null){ alert('Valor inválido. Use formato tipo "R$ 1.234,56".'); navigate('carta', { id }); return; }
     if (n === (Number(x.valor)||0)) return;
     await cartaMutar(id, ovr=>{ const e = ovr.extras.find(e=>e.id===xid); if (e) e.valor = n; });
+  } else if (campo === 'desc'){
+    const t = String(texto||'').replace(/\s+/g, ' ').trim();
+    if (t === String(x.desc||'')) return;
+    await cartaMutar(id, ovr=>{ const e = ovr.extras.find(e=>e.id===xid); if (e){ if (t) e.desc = t; else delete e.desc; } });
   } else {
     const t = String(texto||'').trim() || 'Item';
     if (t === x.nome) return;
@@ -4334,7 +4356,7 @@ async function resetarSubCarta(id, pai){
   await cartaMutar(id, ovr=>{ if (ovr.subitens) delete ovr.subitens[pai]; });
 }
 
-/* ---- Escopo / Volumetria na Carta Cliente (seção 2 · Descrição dos Serviços) ----
+/* ---- Escopo / Volumetria na SOW (seção 2 · Descrição dos Serviços) ----
    Lista os itens PREENCHIDOS (> 0) de orc.volumetria em 3 grupos (VOL_GRUPOS). Guarda a edição em
    orcamentos.carta_overrides.escopo (jsonb existente, chave nova e opcional):
      escopo: [ { id, g:'posts'|'reposts'|'relatorios', plat (só em posts), nome, qtd } ]
@@ -4461,11 +4483,21 @@ function renderCarta(ctx){
   const temComposicaoEditada = !!((ovr.rotulos && Object.keys(ovr.rotulos).length) || (ovr.ocultos && Object.keys(ovr.ocultos).length)
     || cartaExtras(orc).length || (ovr.subitens && Object.keys(ovr.subitens).length));
   const temEscopoEditado = cartaEscopoEditado(orc);
-  const hasOverrides = !!(cartaIntroOverride(orc) || temEscopoEditado || (ovr.sinopses && Object.keys(ovr.sinopses).length) || (ovr.vals && Object.keys(ovr.vals).length) || temComposicaoEditada);
+  const hasOverrides = !!(cartaIntroOverride(orc) || temEscopoEditado || (ovr.sinopses && Object.keys(ovr.sinopses).length) || (ovr.vals && Object.keys(ovr.vals).length) || temComposicaoEditada || !!(ovr.descricoes && Object.keys(ovr.descricoes).length));
 
   // Helpers de edição
   const editVal = (campo, val) => `<span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" onblur="editarValorCarta(this.dataset.id, this.dataset.campo, this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(val)}</span>`;
   const editText = (path, txt) => `<span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-path="${path}" onblur="editarTextoCarta(this.dataset.id, this.dataset.path, this.innerText)" title="Click pra editar">${txt}</span>`;
+  // frase do imposto (calculada): versão com destaque (tela) e em texto puro (base da edição)
+  const impPct = (impostoPctCarta*100).toFixed(2).replace('.',',');
+  const impDedPass = deducaoImposto>repasseT ? ` − cachês pass-through ${fmtBRL(deducaoImposto-repasseT)}` : '';
+  const impDescHtml = `${impPct}% sobre ` + (repasseT>0 ? `<span class="text-azul-400 font-semibold">${fmtBRL(baseImposto)}</span> (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${impDedPass})` : cachePassThrough ? `<span class="text-azul-400 font-semibold">o fee Snack</span> (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total');
+  const impDescTxt = `${impPct}% sobre ` + (repasseT>0 ? `${fmtBRL(baseImposto)} (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${impDedPass})` : cachePassThrough ? `o fee Snack (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total');
+  // frase padrão editável embaixo de cada linha da composição (padraoHtml = como aparece sem edição; padraoTxt = o mesmo em texto puro)
+  const editDesc = (campo, padraoHtml, padraoTxt) => {
+    const ov = cartaDescOverride(orc, campo);
+    return `<span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${escapeHtml(padraoTxt)}" onblur="editarDescCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo volta ao padrão)">${ov ? escapeHtml(ov) : padraoHtml}</span>`;
+  };
 
   // Composição editável (seção 1): nome da linha, botão de excluir e subitens. Controles com .no-print não saem no PDF.
   const BTN_X = (onclick, title) => `<button type="button" class="no-print text-ink-500 hover:text-red-400 px-1 leading-none" style="font-size:15px" onclick="${onclick}" title="${title}">×</button>`;
@@ -4493,12 +4525,16 @@ function renderCarta(ctx){
       <div class="no-print flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
         <button type="button" class="font-semibold text-orange hover:underline" onclick="addSubCarta('${orc.id}','${pai}')">+ subitem</button>
         ${editada && cartaSubDerivados(orc, pai).length ? `<button type="button" class="text-ink-400 hover:text-white underline" onclick="resetarSubCarta('${orc.id}','${pai}')" title="Voltar aos itens do orçamento">restaurar do orçamento</button>` : ''}
-        ${diverge ? `<span class="text-yellow-400">Subitens somam ${fmtBRL(soma)} (linha: ${fmtBRL(valorPai)})</span> <button type="button" class="text-yellow-400 underline" onclick="salvarOverrideCarta('${orc.id}','vals.${pai}',${soma})" title="Ajusta o valor da linha para a soma dos subitens (só na carta)">usar soma</button>` : ''}
+        ${diverge ? `<span class="text-yellow-400">Subitens somam ${fmtBRL(soma)} (linha: ${fmtBRL(valorPai)})</span> <button type="button" class="text-yellow-400 underline" onclick="salvarOverrideCarta('${orc.id}','vals.${pai}',${soma})" title="Ajusta o valor da linha para a soma dos subitens (só na SOW)">usar soma</button>` : ''}
       </div>
     </div>`;
   };
   const extrasHtml = cartaExtras(orc).map(x=>`<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
-            <div class="font-semibold text-base"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
+            <div>
+              <div class="font-semibold text-base"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
+              ${x.desc ? `<div class="text-xs text-ink-400 mt-0.5"><span contenteditable="true" class="editable-txt focus:outline-none focus:bg-orange/10 focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'desc', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar a frase (apagar tudo remove)">${escapeHtml(x.desc)}</span></div>`
+                : `<div class="no-print text-[11px] mt-0.5"><button type="button" class="font-semibold text-orange hover:underline" onclick="editarExtraCarta('${orc.id}','${escapeHtml(x.id)}','desc','Descrição do item')">+ frase</button></div>`}
+            </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-lg tabular-nums w-36 text-right"><span contenteditable="true" class="editable-num focus:outline-none focus:bg-orange/10 focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-xid="${escapeHtml(x.id)}" onblur="editarExtraCarta(this.dataset.id, this.dataset.xid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></div>
               ${BTN_X(`removerExtraCarta('${orc.id}','${escapeHtml(x.id)}')`, 'Excluir item')}
@@ -4508,7 +4544,7 @@ function renderCarta(ctx){
 
   // Áreas com cargo alocado nesse orçamento — soma alocação por cargo (sem nível)
   // Estrutura: { area: { cargo: alocacaoSomada } }
-  // ATENÇÃO: na carta cliente, Heads viram "Diretor de X" e se fundem na área natural.
+  // ATENÇÃO: na SOW, Heads viram "Diretor de X" e se fundem na área natural.
   // Frilas também entram como parte da equipe — cliente não vê distinção.
   const HEAD_TO_AREA = {
     'Criação':       { area: 'CONTEÚDO', cargo: 'Diretor de Criação' },
@@ -4552,7 +4588,7 @@ function renderCarta(ctx){
 
   // Volumetria & Escopo na carta: ver cartaEscopoLista (3 grupos, itens > 0, editável em carta_overrides.escopo)
   const escopoHtml = (()=>{
-    const BTN_ADD = (g, rotulo, plat) => `<button type="button" class="font-semibold text-orange hover:underline" onclick="addEscopoCarta('${orc.id}','${g}',this.dataset.plat)" ${plat ? `data-plat="${escapeHtml(plat)}" ` : ''}title="Adicionar item (só na carta)">+ ${escapeHtml(rotulo)}</button>`;
+    const BTN_ADD = (g, rotulo, plat) => `<button type="button" class="font-semibold text-orange hover:underline" onclick="addEscopoCarta('${orc.id}','${g}',this.dataset.plat)" ${plat ? `data-plat="${escapeHtml(plat)}" ` : ''}title="Adicionar item (só na SOW)">+ ${escapeHtml(rotulo)}</button>`;
     const linha = (x) => {
       const q = Number(x.qtd) || 0;
       return `<div class="flex items-baseline justify-between gap-3 py-2 border-b border-ink-800/70 ${q>0 ? '' : 'no-print opacity-60'}" data-eid="${escapeHtml(x.id)}">
@@ -4583,7 +4619,7 @@ function renderCarta(ctx){
       </div>`;
     }).join('');
     const controles = `<div class="no-print flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] text-ink-400">
-      <span class="text-ink-500">Volumetria & Escopo (só na carta):</span>
+      <span class="text-ink-500">Volumetria & Escopo (só na SOW):</span>
       ${BTN_ADD('posts', 'nova plataforma', 'Nova plataforma')}
       ${BTN_ADD('reposts', 'item em Reposts')}
       ${BTN_ADD('relatorios', 'item em Relatórios & Planejamento')}
@@ -4627,11 +4663,11 @@ function renderCarta(ctx){
           <input type="checkbox" ${mostrarAlocacao?'checked':''} class="accent-orange" onchange="toggleMostrarAlocacao('${orc.id}', this.checked)">
           <span class="text-xs font-semibold ${mostrarAlocacao?'text-orange':'text-ink-300'}">% por cargo</span>
         </label>
-        <button class="btn btn-ghost" onclick="formalAbrir('${orc.id}')" title="Enviar esta carta em PDF por e-mail">
+        <button class="btn btn-ghost" onclick="formalAbrir('${orc.id}')" title="Enviar a SOW em PDF por e-mail">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
           Formalização
         </button>
-        <button class="btn btn-ghost" onclick="window.print()">
+        <button class="btn btn-ghost" onclick="sowImprimir('${orc.id}')" title="Imprimir ou salvar a SOW em PDF (nome sugerido: SOW-número)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
           Imprimir / PDF
         </button>
@@ -4653,8 +4689,9 @@ function renderCarta(ctx){
       sinopsesEditadas.forEach(a=>todosLabels.push('sinopse '+a));
       if (ovr.rotulos && Object.keys(ovr.rotulos).length) todosLabels.push('nomes das linhas do investimento');
       if (ovr.ocultos && Object.keys(ovr.ocultos).length) todosLabels.push('linhas excluídas');
+      if (ovr.descricoes && Object.keys(ovr.descricoes).length) todosLabels.push('frases dos itens');
       if (cartaExtras(orc).length) todosLabels.push('itens adicionados');
-      if (temEscopoEditado) todosLabels.push('itens da Volumetria na carta');
+      if (temEscopoEditado) todosLabels.push('itens da Volumetria na SOW');
       if (ovr.subitens && Object.keys(ovr.subitens).length) todosLabels.push('subitens ('+Object.keys(ovr.subitens).map(k=>CARTA_LINHAS_PADRAO[k]||k).join(', ')+')');
       const botoesReset = [];
       if (ovr.vals){
@@ -4673,7 +4710,7 @@ function renderCarta(ctx){
       </div>`;
     })() : '<div class="text-[11px] text-ink-500 flex items-center gap-1.5 no-print"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> Dica: click em qualquer texto ou valor pra editar inline.</div>'}
 
-    <!-- CARTA -->
+    <!-- SOW -->
     <div class="carta-card card p-10" style="background: linear-gradient(180deg, var(--card-a) 0%, var(--card-b) 100%);">
 
       <!-- Header -->
@@ -4711,33 +4748,33 @@ function renderCarta(ctx){
           ${(cachesT>0 && !linhaOculta('caches')) ? `<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
               <div class="font-semibold text-base">${nomeLinha('caches', (repCache ? ' (Repasse)' : '') + (cachePassThrough ? ' <span class="text-[10px] uppercase tracking-wider text-azul-400 font-bold ml-1">pass-through</span>' : ''))}</div>
-              <div class="text-xs text-ink-400 mt-0.5">${cachePassThrough ? 'Pagos direto pelos creators — não passam pela NF Snack' : 'Investimento em creators / talentos'}</div>
+              <div class="text-xs text-ink-400 mt-0.5">${(()=>{ const pad = cachePassThrough ? 'Pagos direto pelos creators — não passam pela NF Snack' : CARTA_DESC_PADRAO.caches; return editDesc('caches', escapeHtml(pad), pad); })()}</div>
             </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-lg tabular-nums w-36 text-right">${editVal('caches', cachesT)}</div>
-              ${BTN_X(`ocultarLinhaCarta('${orc.id}','caches',true)`, 'Excluir esta linha da carta')}
+              ${BTN_X(`ocultarLinhaCarta('${orc.id}','caches',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>${subitensHtml('caches', cachesT)}` : ''}
 
           ${(producaoT>0 && !linhaOculta('producao')) ? `<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
               <div class="font-semibold text-base">${nomeLinha('producao', repProducao ? ' (Repasse)' : '')}</div>
-              <div class="text-xs text-ink-400 mt-0.5">Custos de produção audiovisual</div>
+              <div class="text-xs text-ink-400 mt-0.5">${editDesc('producao', escapeHtml(CARTA_DESC_PADRAO.producao), CARTA_DESC_PADRAO.producao)}</div>
             </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-lg tabular-nums w-36 text-right">${editVal('producao', producaoT)}</div>
-              ${BTN_X(`ocultarLinhaCarta('${orc.id}','producao',true)`, 'Excluir esta linha da carta')}
+              ${BTN_X(`ocultarLinhaCarta('${orc.id}','producao',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>${subitensHtml('producao', producaoT)}` : ''}
 
           ${(midiaT>0 && !linhaOculta('midia')) ? `<div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
               <div class="font-semibold text-base">${nomeLinha('midia', repMidia ? ' (Repasse)' : '')}</div>
-              <div class="text-xs text-ink-400 mt-0.5">Investimento em mídia paga</div>
+              <div class="text-xs text-ink-400 mt-0.5">${editDesc('midia', escapeHtml(CARTA_DESC_PADRAO.midia), CARTA_DESC_PADRAO.midia)}</div>
             </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-lg tabular-nums w-36 text-right">${editVal('midia', midiaT)}</div>
-              ${BTN_X(`ocultarLinhaCarta('${orc.id}','midia',true)`, 'Excluir esta linha da carta')}
+              ${BTN_X(`ocultarLinhaCarta('${orc.id}','midia',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>` : ''}
 
@@ -4747,22 +4784,22 @@ function renderCarta(ctx){
           <div class="flex items-baseline justify-between py-3 border-b border-ink-800">
             <div>
               <div class="font-semibold text-base">${nomeLinha('impostos')}</div>
-              <div class="text-xs text-ink-400 mt-0.5">${(impostoPctCarta*100).toFixed(2).replace('.',',')}% sobre ${repasseT>0 ? `<span class="text-azul-400 font-semibold">${fmtBRL(baseImposto)}</span> (receita bruta ${fmtBRL(totalCarta)} − repasses ${fmtBRL(repasseT)}${deducaoImposto>repasseT ? ` − cachês pass-through ${fmtBRL(deducaoImposto-repasseT)}` : ''})` : cachePassThrough ? `<span class="text-azul-400 font-semibold">o fee Snack</span> (${fmtBRL(baseImposto)}) — cachês não incidem` : 'o investimento total'}</div>
+              <div class="text-xs text-ink-400 mt-0.5">${editDesc('impostos', impDescHtml, impDescTxt)}</div>
             </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-lg tabular-nums w-36 text-right">${editVal('impostos', impostoCarta)}</div>
-              ${BTN_X(`ocultarLinhaCarta('${orc.id}','impostos',true)`, 'Excluir esta linha da carta')}
+              ${BTN_X(`ocultarLinhaCarta('${orc.id}','impostos',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>` : ''}
 
           ${!linhaOculta('fee_snack') ? `<div class="flex items-baseline justify-between py-3.5 px-4 rounded-lg mt-1" style="background: rgba(255,87,34,.08); border: 1px solid rgba(255,87,34,.25);">
             <div>
               <div class="font-display font-bold text-base text-orange">${nomeLinha('fee_snack')}</div>
-              <div class="text-xs text-ink-400 mt-0.5">Gestão estratégica, criativa e operacional</div>
+              <div class="text-xs text-ink-400 mt-0.5">${editDesc('fee_snack', escapeHtml(CARTA_DESC_PADRAO.fee_snack), CARTA_DESC_PADRAO.fee_snack)}</div>
             </div>
             <div class="flex items-baseline gap-3">
               <div class="font-display font-bold text-xl tabular-nums text-orange w-36 text-right">${editVal('fee_snack', feeSnackPuro)}</div>
-              ${BTN_X(`ocultarLinhaCarta('${orc.id}','fee_snack',true)`, 'Excluir esta linha da carta')}
+              ${BTN_X(`ocultarLinhaCarta('${orc.id}','fee_snack',true)`, 'Excluir esta linha da SOW')}
             </div>
           </div>` : ''}
 
@@ -4879,7 +4916,7 @@ async function gerarCartaIA(id){
     navigate('carta', { id: orc.id });  // re-render
   } catch(e){
     console.error(e);
-    alert('Erro ao gerar carta com IA:\n\n' + (e.message || e));
+    alert('Erro ao gerar a SOW com IA:\n\n' + (e.message || e));
     btn.disabled = false;
     btn.innerHTML = original;
   }
@@ -5009,7 +5046,7 @@ async function toggleMostrarAlocacao(id, mostrar){
 }
 
 async function limparTodosOverridesCarta(id){
-  if (!confirm('Apagar todas as edições manuais da carta? Textos e valores voltam ao padrão.')) return;
+  if (!confirm('Apagar todas as edições manuais da SOW? Textos e valores voltam ao padrão.')) return;
   const orc = STATE.orcamentos.find(o=>o.id===id);
   if (!orc) return;
   orc.carta_overrides = null;
@@ -5026,6 +5063,14 @@ async function limparCartaIA(id){
   navigate('carta', { id: orc.id });
 }
 
+// Imprimir / salvar PDF: o navegador sugere o document.title como nome do arquivo -> SOW-<número>
+function sowImprimir(id){
+  const antes = document.title;
+  document.title = formalNomeArquivo({ id }).replace(/\.pdf$/, '');
+  const volta = () => { document.title = antes; window.removeEventListener('afterprint', volta); };
+  window.addEventListener('afterprint', volta);
+  try { window.print(); } finally { setTimeout(volta, 60000); }
+}
 function copiarCarta(id){
   const orc = STATE.orcamentos.find(o=>o.id===id);
   if (!orc) return;
@@ -5098,7 +5143,7 @@ function copiarCarta(id){
       .map(([c,a])=>`${c} ${Math.round(a*100)}%`).join(', ');
     txt += `Equipe: ${equipe}\n\n`;
   });
-  navigator.clipboard.writeText(txt).then(()=>alert('Texto da carta copiado.'));
+  navigator.clipboard.writeText(txt).then(()=>alert('Texto da SOW copiado.'));
 }
 
 function renderClienteDetalhe(ctx) {
@@ -7053,7 +7098,7 @@ function exportarCSVRelatorio(){
 ============================================================= */
 const PREMISSAS_LABELS = {
   imposto:['Imposto (interno)','usado no cálculo de margem/EBITDA'],
-  imposto_carta:['Imposto (carta cliente)','% mostrado na carta — diferente do interno'],
+  imposto_carta:['Imposto (SOW)','% mostrado na SOW — diferente do interno'],
   encargo:['Encargos sobre folha','férias, 13º, dissídio'],
   comissao:['Comissão de venda','% sobre receita líquida'],
   margem_min:['Margem Mínima','abaixo disso, não fecha'],
@@ -10603,7 +10648,7 @@ async function confirmarCancelarSnorder(id){
 }
 
 // ---------- PDF ----------
-// O app não tem biblioteca de PDF (a Carta também usa a impressão do navegador). Monta uma página A4
+// O app não tem biblioteca de PDF (a SOW também usa a impressão do navegador). Monta uma página A4
 // própria num iframe oculto, espera a fonte da assinatura carregar e abre a impressão ("Salvar como PDF").
 function snoHtmlPdf(x){
   const c = SNO_CATS[x.categoria] || { nome:x.categoria, cor:'#111111' };
