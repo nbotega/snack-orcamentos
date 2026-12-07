@@ -4268,6 +4268,16 @@ function cartaLinhaOculta(orc, campo){
   return !!((orc.carta_overrides || {}).ocultos || {})[campo];
 }
 
+/* Ocultar os VALORES dos subitens (Cachês/Produção) na SOW: tela, "Copiar texto", impressão e PDF da Formalização (todos saem do mesmo renderCarta / copiarCarta).
+   Fica em orcamentos.carta_overrides.ocultarValoresSubitens (jsonb existente, chave nova e opcional; sem migration). Só true oculta; ausente/false = mostra (cartas antigas abrem iguais).
+   Os nomes dos subitens e o total da linha-mãe não mudam; nenhum cálculo usa essa opção. */
+function cartaOcultarValoresSubitens(orc){
+  return (orc.carta_overrides || {}).ocultarValoresSubitens === true;
+}
+async function toggleOcultarValoresSubitens(id, ocultar){
+  await cartaMutar(id, ovr=>{ if (ocultar) ovr.ocultarValoresSubitens = true; else delete ovr.ocultarValoresSubitens; });
+}
+
 // Aplica uma mudança em carta_overrides, limpa chaves vazias, salva (mesmo padrão de salvarOverrideCarta) e redesenha
 async function cartaMutar(id, fn){
   const orc = STATE.orcamentos.find(o=>o.id===id);
@@ -4525,6 +4535,7 @@ function renderCarta(ctx){
     return `<span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-campo="${campo}" data-base="${base}" onblur="editarRotuloCarta(this.dataset.id, this.dataset.campo, this.innerText, this.dataset.base)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(custom || base)}</span>${custom ? '' : (sufixoHtml || '')}`;
   };
   const linhaOculta = (campo) => cartaLinhaOculta(orc, campo);
+  const ocultarValSub = cartaOcultarValoresSubitens(orc);
   const subitensHtml = (pai, valorPai) => {
     if (!CARTA_SUB_PAIS.includes(pai)) return '';
     const lista = cartaSubLista(orc, pai);
@@ -4536,14 +4547,14 @@ function renderCarta(ctx){
     return `<div class="pl-6 -mt-1 pb-2 space-y-1 border-b border-ink-800" data-subitens="${pai}">
       ${lista.map(x=>`<div class="flex items-baseline justify-between text-sm text-ink-300">
         <div class="flex items-baseline gap-2 min-w-0"><span class="text-ink-500">–</span><span contenteditable="true" class="editable-txt focus:outline-none sow-edit-f focus:px-1.5 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'nome', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra renomear">${escapeHtml(x.nome||'')}</span></div>
-        <div class="flex items-baseline gap-2"><span class="tabular-nums w-36 text-right">
-          <span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></span>
+        <div class="flex items-baseline gap-2">${ocultarValSub ? '' : `<span class="tabular-nums w-36 text-right">
+          <span contenteditable="true" class="editable-num focus:outline-none sow-edit-f focus:px-2 focus:rounded transition-all" data-id="${orc.id}" data-pai="${pai}" data-sid="${escapeHtml(x.id)}" onblur="editarSubCarta(this.dataset.id, this.dataset.pai, this.dataset.sid, 'valor', this.innerText)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" title="Click pra editar">${fmtBRL(Number(x.valor)||0)}</span></span>`}
           ${BTN_X(`removerSubCarta('${orc.id}','${pai}','${escapeHtml(x.id)}')`, 'Excluir subitem')}</div>
       </div>`).join('')}
       <div class="no-print flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px]">
         <button type="button" class="font-semibold sow-acc hover:underline" onclick="addSubCarta('${orc.id}','${pai}')">+ subitem</button>
         ${editada && cartaSubDerivados(orc, pai).length ? `<button type="button" class="text-ink-400 hover:text-white underline" onclick="resetarSubCarta('${orc.id}','${pai}')" title="Voltar aos itens do orçamento">restaurar do orçamento</button>` : ''}
-        ${diverge ? `<span class="text-yellow-400">Subitens somam ${fmtBRL(soma)} (linha: ${fmtBRL(valorPai)})</span> <button type="button" class="text-yellow-400 underline" onclick="salvarOverrideCarta('${orc.id}','vals.${pai}',${soma})" title="Ajusta o valor da linha para a soma dos subitens (só na SOW)">usar soma</button>` : ''}
+        ${diverge && !ocultarValSub ? `<span class="text-yellow-400">Subitens somam ${fmtBRL(soma)} (linha: ${fmtBRL(valorPai)})</span> <button type="button" class="text-yellow-400 underline" onclick="salvarOverrideCarta('${orc.id}','vals.${pai}',${soma})" title="Ajusta o valor da linha para a soma dos subitens (só na SOW)">usar soma</button>` : ''}
       </div>
     </div>`;
   };
@@ -4721,6 +4732,10 @@ function renderCarta(ctx){
         <label class="flex items-center gap-2 cursor-pointer bg-ink-900 border border-ink-700 sow-ui-hover rounded-lg px-3 py-1.5 transition" title="Alguns clientes exigem ver, outros nao precisam. Voce decide.">
           <input type="checkbox" ${mostrarAlocacao?'checked':''} class="sow-accent" onchange="toggleMostrarAlocacao('${orc.id}', this.checked)">
           <span class="text-xs font-semibold ${mostrarAlocacao?'sow-ui-acc':'text-ink-300'}">% por cargo</span>
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer bg-ink-900 border border-ink-700 sow-ui-hover rounded-lg px-3 py-1.5 transition" title="Marcado: os subitens de Cachês e Produção aparecem só com o nome (tela, Copiar texto, impressão e PDF). O total de cada linha não muda.">
+          <input type="checkbox" ${ocultarValSub?'checked':''} class="sow-accent" onchange="toggleOcultarValoresSubitens('${orc.id}', this.checked)">
+          <span class="text-xs font-semibold ${ocultarValSub?'sow-ui-acc':'text-ink-300'}">Ocultar valores dos subitens</span>
         </label>
         <button class="btn btn-ghost" onclick="formalAbrir('${orc.id}')" title="Enviar a SOW em PDF por e-mail">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
@@ -5167,7 +5182,8 @@ function copiarCarta(id){
   txt += `Composição:\n`;
   // Mesmas regras da tela: linhas renomeadas/excluídas, itens adicionados e subitens (carta_overrides)
   const rotuloTxt = (campo, padrao) => cartaLinhaRotulo(orc, campo) || padrao;
-  const subTxt = (pai) => cartaSubLista(orc, pai).map(x=>`      · ${String(x.nome||'')}`.padEnd(34) + fmtBRL(Number(x.valor)||0).padStart(16) + '\n').join('');
+  const ocultarValSubTxt = cartaOcultarValoresSubitens(orc);
+  const subTxt = (pai) => cartaSubLista(orc, pai).map(x=> ocultarValSubTxt ? `      · ${String(x.nome||'')}\n` : `      · ${String(x.nome||'')}`.padEnd(34) + fmtBRL(Number(x.valor)||0).padStart(16) + '\n').join('');
   if (cachesT>0 && !cartaLinhaOculta(orc,'caches')) txt += `  ${rotuloTxt('caches','Cachês'+(repCache?' (Repasse)':'')).padEnd(32)}${fmtBRL(cachesT).padStart(16)}\n` + subTxt('caches');
   if (producaoT>0 && !cartaLinhaOculta(orc,'producao')) txt += `  ${rotuloTxt('producao','Produção'+(repProducao?' (Repasse)':'')).padEnd(32)}${fmtBRL(producaoT).padStart(16)}\n` + subTxt('producao');
   if (midiaT>0 && !cartaLinhaOculta(orc,'midia')) txt += `  ${rotuloTxt('midia','Mídia'+(repMidia?' (Repasse)':'')).padEnd(32)}${fmtBRL(midiaT).padStart(16)}\n`;
