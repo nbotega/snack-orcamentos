@@ -4681,12 +4681,13 @@ function renderCarta(ctx){
       background: #F5F3ED !important; color: #111 !important; border: 1px solid #DDD9CF; border-radius: 18px; box-shadow: 0 22px 44px -30px rgba(17,17,17,.45);
       font-family: 'Inter', system-ui, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .sow-doc .font-display { font-family: 'Inter', system-ui, sans-serif; letter-spacing: -.02em; }
-    .sow-hero { background: #4F12E0; color: #fff; border-radius: 16px; padding: 30px 34px 32px; margin-bottom: 36px; }
-    .sow-logo { display: block; width: 148px; height: auto; margin-bottom: 30px; }
-    .sow-kicker { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #F0D20A; padding-bottom: 8px; border-bottom: 3px solid #F0D20A; }
-    .sow-cliente { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -.035em; margin-top: 16px; color: #fff; }
-    .sow-projeto { font-size: 18px; font-weight: 600; margin-top: 6px; color: #EDE7FF; }
-    .sow-meta { font-size: 12px; margin-top: 14px; color: #EDE7FF; opacity: .85; }
+    .sow-hero { background: #4F12E0; color: #fff; border-radius: 16px; padding: 12px 34px 12px; margin-bottom: 16px; }   /* compacto (~50%): antes padding 30/32 e margem 36 */
+    .sow-hero-top { display: flex; align-items: center; gap: 22px; }   /* logo e "Proposta comercial" lado a lado (antes empilhados) */
+    .sow-logo { display: block; width: 148px; height: auto; flex: none; }
+    .sow-kicker { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #F0D20A; padding-bottom: 6px; border-bottom: 3px solid #F0D20A; }
+    .sow-cliente { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -.035em; margin-top: 6px; color: #fff; }
+    .sow-projeto { font-size: 18px; line-height: 1.25; font-weight: 600; margin-top: 1px; color: #EDE7FF; }
+    .sow-meta { font-size: 12px; line-height: 1.3; margin-top: 4px; color: #EDE7FF; opacity: .85; }
     .sow-sec { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: #4F12E0; display: flex; align-items: center; gap: 8px; }
     .sow-sec::before { content: ''; display: inline-block; width: 18px; height: 5px; border-radius: 3px; background: #F0D20A; }
     .sow-grp { font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #4F12E0; }
@@ -4789,8 +4790,10 @@ function renderCarta(ctx){
 
       <!-- Header (identidade Snack: hero Snack Purple + logo oficial SN▶CK com o nacho) -->
       <div class="sow-hero sow-nobreak">
-        <img class="sow-logo" src="${SOW_LOGO_BRANCO_SRC}" alt="Snack" width="148" height="36">
-        <div class="sow-kicker">Proposta comercial</div>
+        <div class="sow-hero-top">
+          <img class="sow-logo" src="${SOW_LOGO_BRANCO_SRC}" alt="Snack" width="148" height="36">
+          <div class="sow-kicker">Proposta comercial</div>
+        </div>
         <div class="sow-cliente font-display">${orc.cliente}</div>
         ${orc.projeto ? `<div class="sow-projeto">${orc.projeto.replace(' (cópia)','')}</div>` : ''}
         <div class="sow-meta">${orc.tipo} · ${orc.meses} ${orc.meses===1?'mês':'meses'} · Início ${fmtData(orc.data_inicio)}</div>
