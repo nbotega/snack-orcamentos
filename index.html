@@ -996,7 +996,7 @@ function render() {
   else if (r==='carta') el.innerHTML = renderCarta(STATE.ctx);
   else if (r==='custos') el.innerHTML = renderCustos();
   else if (r==='nota-rapida') { el.innerHTML = renderNotaRapida(); bindNotaRapida(); }
-  else if (r==='validador') el.innerHTML = renderValidadorNotas();
+  else if (r==='validador') { el.innerHTML = renderValidadorNotas(); carregarNfRegistradoPor(); }
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
   else if (r==='relatorio-mensal') el.innerHTML = renderRelatorioMensal();
   else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); }
@@ -7822,6 +7822,38 @@ async function setStatusBacklog(status){
 // ============================================================
 // VALIDADOR DE NOTA RÁPIDA
 // ============================================================
+// "Registrado por": quem subiu/criou a nota rápida. Vem de pagamentos.created_by (uuid do Auth, já gravado pelo app ao criar),
+// traduzido para o nome do cadastro de Usuários (e e-mail) pela função de leitura nf_rapida_registrado_por()
+// (migração migrations/2026-12-08_validador_registrado_por.sql). Sem a função no banco, ou sem created_by, mostra "—".
+STATE.nfRegistradoPor = null;      // { [id do pagamento]: { nome, email } }
+STATE.nfRegistradoPorErro = false;
+let _nfRegistradoPorCarregando = false;
+async function carregarNfRegistradoPor(){
+  if (STATE.nfRegistradoPor || STATE.nfRegistradoPorErro || _nfRegistradoPorCarregando) return;
+  if (!usuarioPodeValidar(STATE.currentUser)) return;
+  _nfRegistradoPorCarregando = true;
+  try {
+    const { data, error } = await sb.rpc('nf_rapida_registrado_por');
+    if (error) throw error;
+    const m = {};
+    (data || []).forEach(r => { m[String(r.id)] = { nome: (r.nome || '').trim(), email: (r.email || '').trim() }; });
+    STATE.nfRegistradoPor = m;
+  } catch(e){
+    STATE.nfRegistradoPorErro = true;
+    console.warn('Registrado por indisponível:', e && e.message);
+  } finally { _nfRegistradoPorCarregando = false; }
+  if (STATE.route === 'validador') render();
+}
+function nfRegistradoPor(p){
+  const r = (STATE.nfRegistradoPor || {})[String(p.id)];
+  if (!r) return { txt: '—', titulo: '' };
+  const txt = r.nome || r.email || '—';
+  return { txt, titulo: r.email && r.email !== txt ? r.email : '' };
+}
+function nfRegistradoPorCelula(p){
+  const r = nfRegistradoPor(p);
+  return `<td class="p-3 text-xs ${r.txt==='—'?'text-ink-600':'text-ink-300'} max-w-[180px] truncate"${r.titulo ? ` title="${escapeHtml(r.titulo)}"` : ''}>${escapeHtml(r.txt)}</td>`;
+}
 function renderValidadorNotas(){
   // Guard: só financeiro@ vê essa tela
   if (!usuarioPodeValidar(STATE.currentUser)){
@@ -7882,6 +7914,7 @@ function renderValidadorNotas(){
             <th class="p-3">O que é</th>
             <th class="p-3">Anexo</th>
             <th class="p-3">OBS</th>
+            <th class="p-3" title="Quem subiu/criou a nota rápida">Registrado por</th>
             <th class="p-3 text-center">Ações</th>
           </tr>
         </thead>
@@ -7901,6 +7934,7 @@ function renderValidadorNotas(){
                 <td class="p-3 max-w-[260px] truncate" title="${escapeHtml(p.descricao||'')}">${escapeHtml(p.descricao||'—')}</td>
                 <td class="p-3 text-center">${p.anexo_url ? `<button onclick="baixarAnexo('${p.anexo_url}')" class="text-azul-400 hover:text-azul" title="Abrir anexo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>` : '<span class="text-ink-600">—</span>'}</td>
                 <td class="p-3 max-w-[180px] truncate text-ink-300 text-xs" title="${escapeHtml(p.obs||'')}">${escapeHtml(p.obs||'—')}</td>
+                ${nfRegistradoPorCelula(p)}
                 <td class="p-3">
                   <div class="flex items-center gap-1 justify-center">
                     <button onclick="validarNota('${p.id}')" class="px-2.5 py-1 rounded-md bg-green-500/15 text-green-400 hover:bg-green-500/25 text-xs font-semibold" title="Validar (bate com fatura)">✓ Validar</button>
@@ -7971,6 +8005,7 @@ function renderValidadasNotas(nPend){
             <th class="p-3">O que é</th>
             <th class="p-3">OBS</th>
             <th class="p-3">Anexo</th>
+            <th class="p-3" title="Quem subiu/criou a nota rápida">Registrado por</th>
             <th class="p-3">Validado em</th>
             <th class="p-3">Por</th>
             <th class="p-3 text-center">Ações</th>
@@ -7991,6 +8026,7 @@ function renderValidadasNotas(nPend){
                 <td class="p-3 max-w-[220px] truncate" title="${escapeHtml(p.descricao||'')}">${escapeHtml(p.descricao||'—')}</td>
                 <td class="p-3 max-w-[160px] truncate text-ink-300 text-xs" title="${escapeHtml(p.obs||'')}">${escapeHtml(p.obs||'—')}</td>
                 <td class="p-3 text-center">${p.anexo_url ? `<button onclick="baixarAnexo('${p.anexo_url}')" class="text-azul-400 hover:text-azul" title="Abrir anexo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>` : '<span class="text-ink-600">—</span>'}</td>
+                ${nfRegistradoPorCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap text-green-400">${vem}</td>
                 <td class="p-3 text-xs text-ink-300">${quem(p)}</td>
                 <td class="p-3 text-center"><button onclick="desfazerValidacao('${p.id}')" class="px-2.5 py-1 rounded-md text-yellow-400 hover:bg-yellow-500/15 text-xs font-semibold" title="Volta pra pendente (sai de Pago)">↩ Desfazer</button></td>
@@ -8273,13 +8309,13 @@ async function exportarCSVValidador(){
       (data||[]).forEach(r => { if (r.signedUrl) linkDireto[r.path] = r.signedUrl; });
     } catch(e){ console.warn('links assinados:', e); alert('Não consegui gerar os links diretos dos anexos (' + (e.message||e) + '). O CSV sai só com o link da plataforma.'); }
   }
-  const rows = [['ID Job','Cliente','Projeto','Final cartao','Valor','Data compra','Data lancamento','O que e','OBS','Anexo',`Link anexo (Supabase, valido ${CSV_ANEXO_VALIDADE_DIAS} dias)`,'Link anexo (plataforma)','Situacao','Validado em','Validado por','Moeda']];
+  const rows = [['ID Job','Cliente','Projeto','Final cartao','Valor','Data compra','Data lancamento','O que e','OBS','Registrado por','Anexo',`Link anexo (Supabase, valido ${CSV_ANEXO_VALIDADE_DIAS} dias)`,'Link anexo (plataforma)','Situacao','Validado em','Validado por','Moeda']];
   lista.forEach(p => {
     const orc = orcById[String(p.orcamento_id)] || {};
     rows.push([
       p.orcamento_id, orc.cliente||'', orc.projeto||'', p.final_cartao||'', dec(p.valor),
       p.data_compra ? fmtData(p.data_compra) : '', p.data_pagamento ? fmtData(p.data_pagamento) : '',
-      p.descricao||'', p.obs||'', p.anexo_url ? 'sim' : 'nao',
+      p.descricao||'', p.obs||'', (r => r.txt === '—' ? '' : r.txt)(nfRegistradoPor(p)), p.anexo_url ? 'sim' : 'nao',
       p.anexo_url ? (linkDireto[p.anexo_url] || '') : '',
       p.anexo_url ? linkAnexoPlataforma(p.id) : '',
       p.validado ? 'Validado' : 'Nao validado',
@@ -8287,7 +8323,7 @@ async function exportarCSVValidador(){
       STATE.pais === 'PT' ? 'EUR' : 'BRL'
     ]);
   });
-  rows.push(['TOTAL','','','', dec(lista.reduce((s,p)=>s+Number(p.valor||0),0)), '', '', '', '', '', '', '', '', '', '', '']);
+  rows.push(['TOTAL','','','', dec(lista.reduce((s,p)=>s+Number(p.valor||0),0)), '', '', '', '', '', '', '', '', '', '', '', '']);
   const csv = rows.map(r=>r.map(v=>{
     const x = String(v==null?'':v);
     return x.includes(';')||x.includes(',')||x.includes('\n')||x.includes('"') ? '"'+x.replace(/"/g,'""')+'"' : x;
