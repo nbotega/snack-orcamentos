@@ -996,7 +996,7 @@ function render() {
   else if (r==='carta') el.innerHTML = renderCarta(STATE.ctx);
   else if (r==='custos') el.innerHTML = renderCustos();
   else if (r==='nota-rapida') { el.innerHTML = renderNotaRapida(); bindNotaRapida(); }
-  else if (r==='validador') { el.innerHTML = renderValidadorNotas(); carregarNfRegistradoPor(); }
+  else if (r==='validador') { el.innerHTML = renderValidadorNotas(); carregarNfRegistradoPor(); atualizarSubtotalSelecionadasNR(); }
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
   else if (r==='relatorio-mensal') el.innerHTML = renderRelatorioMensal();
   else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); }
@@ -6150,6 +6150,7 @@ function renderUsuarioConfig(i){
         ${linha('Ativo', cb(u.ativo!==false, `setAcessoCampo(${i},'ativo',this.checked)`, ehEu))}
         ${linha('Valida NF Rápida', cb(!!u.validador || EMAILS_VALIDADORES.includes(u.email), `setAcessoCampo(${i},'validador',this.checked)`, EMAILS_VALIDADORES.includes(u.email)), 'Pode validar notas da produção')}
         ${linha('Relatório Nota rápida', cb(!!u.relatorio_nf_rapida, `setAcessoCampo(${i},'relatorio_nf_rapida',this.checked)`), 'Gera planilha de todas as notas rápidas (pendentes e validadas)')}
+        ${linha('Categorias extras (Nota rápida)', cb(u.nota_rapida_categorias_extras === true, `setAcessoCampo(${i},'nota_rapida_categorias_extras',this.checked)`), 'Mostra Viagens, Ferramentas, Capex, Portugal, Manutenção de Imóvel, Material de Escritório, Tarifa Bancária e New Business no "O que é"')}
         <div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold mb-2 mt-5">Unidades</div>
         ${linha('🇧🇷 Brasil', cb((u.paises||[]).includes('BR'), `toggleAcessoPais(${i},'BR',this.checked)`))}
         ${linha('🇵🇹 Portugal', cb((u.paises||[]).includes('PT'), `toggleAcessoPais(${i},'PT',this.checked)`))}
@@ -6440,9 +6441,16 @@ async function salvarUsuarioAcesso(i){
   u.areas = sfSoPermitidos(u.areas, SF_AREAS); u.squads = sfSoPermitidos(u.squads, SF_SQUADS);
   const extrasAreaSquad={ ...extrasAntigos, areas:u.areas, squads:u.squads };
   const extrasAprov={ ...extrasAreaSquad, aprovador_horas_email:u.aprovador_horas_email||null };
-  const extras={ ...extrasAprov, relatorio_nf_rapida:!!u.relatorio_nf_rapida };
+  const extrasRel={ ...extrasAprov, relatorio_nf_rapida:!!u.relatorio_nf_rapida };
+  const extras={ ...extrasRel, nota_rapida_categorias_extras: u.nota_rapida_categorias_extras === true };
   let payload={ ...base, ...extras };
   let { error } = await sb.from('usuarios_acesso').upsert(payload, { onConflict:'email' });
+  if (error && colunaInexistente(error)){
+    // Banco ainda sem nota_rapida_categorias_extras (migrations/2026-12-09_nota_rapida_parcelas_fatura.sql): tenta sem ela.
+    payload = { ...base, ...extrasRel };
+    ({ error } = await sb.from('usuarios_acesso').upsert(payload, { onConflict:'email' }));
+    if (!error) alert('Cadastro salvo, mas "Categorias extras (Nota rápida)" ainda não pode ser gravado: falta rodar a migração 2026-12-09_nota_rapida_parcelas_fatura.sql no banco.');
+  }
   if (error && colunaInexistente(error)){
     // Banco ainda sem relatorio_nf_rapida (migrations/2026-11-26_relatorio_nf_rapida.sql): tenta sem ela.
     payload = { ...base, ...extrasAprov };
@@ -6527,6 +6535,201 @@ function usuarioSoNotaRapida(user){
   } catch(e){ return false; }
 }
 
+// ==================== NOTA RÁPIDA: categorias do "O que é", parcelamento, fatura do cartão, preview do anexo ====================
+// Migração: migrations/2026-12-09_nota_rapida_parcelas_fatura.sql
+const NR_OQUE_BASE = ['Verba de Produção','Alimentação'];
+const NR_OQUE_EXTRAS = ['Viagens','Ferramentas','Capex','Portugal','Manutenção de Imóvel','Material de Escritório','Tarifa Bancária','New Business'];
+const NR_OQUE_CORES = { 'Verba de Produção':'#FF5722', 'Alimentação':'#4ADE80', 'Viagens':'#2E6BFF', 'Ferramentas':'#A855F7', 'Capex':'#EC4899', 'Portugal':'#06B6D4', 'Manutenção de Imóvel':'#EAB308', 'Material de Escritório':'#F97316', 'Tarifa Bancária':'#22C55E', 'New Business':'#E11D48' };
+// Categorias extras: flag usuarios_acesso.nota_rapida_categorias_extras (Configuração → Usuários).
+// Enquanto a coluna não existir no banco, vale para os e-mails validadores (Luciene, Daniel e Nick).
+function usuarioTemCategoriasExtrasNR(user){
+  const u = user || STATE.currentUser;
+  if (!u) return false;
+  const email = (u.email||'').toLowerCase();
+  const a = STATE.acesso;
+  if (!a || a.email !== email || a.ativo === false) return false;
+  if (Object.prototype.hasOwnProperty.call(a, 'nota_rapida_categorias_extras')) return a.nota_rapida_categorias_extras === true;
+  return EMAILS_VALIDADORES.includes(email);
+}
+function opcoesOQueNR(){ return usuarioTemCategoriasExtrasNR() ? [...NR_OQUE_BASE, ...NR_OQUE_EXTRAS] : NR_OQUE_BASE.slice(); }
+function nrHex2rgba(hex, a){ const h = hex.replace('#',''); const n = parseInt(h,16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
+
+// Parcelamento: cada parcela é uma linha em pagamentos (parcela_grupo, parcela_num, parcela_total).
+const NR_PARCELAS_MAX = 21;
+function nrParcelaLabel(p){ return p && p.parcela_total ? `${p.parcela_num}/${p.parcela_total}` : '—'; }
+// Regra do valor: o Valor digitado é o TOTAL da compra. Divide em centavos; a sobra do arredondamento vai na última parcela.
+function nrDividirParcelas(total, n){
+  n = Math.max(1, Math.min(NR_PARCELAS_MAX, parseInt(n,10) || 1));
+  const cents = Math.round(Number(total || 0) * 100);
+  const base = Math.floor(cents / n);
+  const out = Array(n).fill(base / 100);
+  out[n-1] = (cents - base * (n-1)) / 100;
+  return out;
+}
+function nrUuid(){
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x' ? r : (r&0x3|0x8)).toString(16); });
+}
+function nrOpcoesParcelasHTML(sel, comVazio){
+  let h = comVazio ? `<option value="">Escolha…</option>` : '';
+  for (let i = 1; i <= NR_PARCELAS_MAX; i++) h += `<option value="${i}" ${Number(sel)===i?'selected':''}>${String(i).padStart(2,'0')}x</option>`;
+  return h;
+}
+function nrMsgMigracao(){ return 'O banco ainda não tem as colunas de parcelamento/fatura: falta rodar a migração 2026-12-09_nota_rapida_parcelas_fatura.sql.'; }
+
+// Fatura do cartão (AAAA-MM). Opções de 10/2026 até o mês atual + 1 (os meses seguintes aparecem sozinhos com o tempo).
+const NR_FATURA_INICIO = '2026-10';
+function nrFaturaLabel(v){ if (!v) return ''; const [y,m] = String(v).split('-'); return `${m}/${y}`; }
+function nrFaturaOpcoes(){
+  const d = new Date();
+  const prox = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  let fim = `${prox.getFullYear()}-${String(prox.getMonth()+1).padStart(2,'0')}`;
+  let ini = NR_FATURA_INICIO;
+  (STATE.pagamentos||[]).forEach(p => { const f = p.fatura_cartao; if (f){ if (f > fim) fim = f; if (f < ini) ini = f; } });
+  const out = []; let [y,m] = ini.split('-').map(Number);
+  while (out.length < 600){ const k = `${y}-${String(m).padStart(2,'0')}`; if (k > fim) break; out.push(k); m++; if (m > 12){ m = 1; y++; } }
+  return out;
+}
+function nrFaturaCelula(p){
+  const ops = nrFaturaOpcoes();
+  return `<td class="p-2"><select class="input py-1 px-2 text-xs nr-fatura-sel" style="min-width:100px" data-pid="${p.id}" onchange="salvarFaturaNota('${p.id}', this.value, this)" title="Fatura do cartão a que esta despesa pertence"><option value="" ${!p.fatura_cartao?'selected':''}>—</option>${ops.map(k=>`<option value="${k}" ${p.fatura_cartao===k?'selected':''}>${nrFaturaLabel(k)}</option>`).join('')}</select></td>`;
+}
+function nrBarraSelecaoHTML(){
+  const ops = nrFaturaOpcoes();
+  return `<div class="card p-3 flex items-center gap-x-5 gap-y-2 flex-wrap">
+      <div class="text-xs text-ink-400">Selecionadas: <strong id="valid-sel-n" class="text-white">0</strong> · Subtotal <strong id="valid-sel-total" class="text-white font-display text-base tabular-nums">${fmtMoeda(0,2)}</strong></div>
+      <div id="valid-vis-info" class="text-xs text-ink-500"></div>
+      <div class="flex items-center gap-2 ml-auto flex-wrap">
+        <label class="text-[10px] uppercase tracking-widest text-ink-400 font-semibold" for="valid-fatura-massa">Fatura do cartão</label>
+        <select id="valid-fatura-massa" class="input py-1.5 text-sm" style="width:auto">
+          <option value="">Escolha…</option>
+          ${ops.map(k=>`<option value="${k}">${nrFaturaLabel(k)}</option>`).join('')}
+          <option value="__sem">Sem fatura (limpar)</option>
+        </select>
+        <button class="btn btn-ghost text-xs py-1.5" onclick="aplicarFaturaSelecionadas()" title="Grava a fatura escolhida em todas as linhas marcadas">Aplicar às selecionadas</button>
+      </div>
+    </div>`;
+}
+function nrFiltroFaturaHTML(){
+  const ops = nrFaturaOpcoes();
+  return `<select id="valid-fatura-filtro" class="input py-2 text-sm" style="width:auto" title="Filtrar pela fatura do cartão" onchange="filtrarValidador()">
+      <option value="">Todas as faturas</option>
+      <option value="__sem">Sem fatura</option>
+      ${ops.map(k=>`<option value="${k}">Fatura ${nrFaturaLabel(k)}</option>`).join('')}
+    </select>`;
+}
+function atualizarSubtotalSelecionadasNR(){
+  const byId = Object.fromEntries((STATE.pagamentos||[]).map(p=>[String(p.id), p]));
+  const marcadas = [...document.querySelectorAll('.chk-validar:checked')].map(c=>byId[String(c.dataset.pid)]).filter(Boolean);
+  const tot = marcadas.reduce((s,p)=>s + Number(p.valor||0), 0);
+  const n = document.getElementById('valid-sel-n'); if (n) n.textContent = marcadas.length;
+  const t = document.getElementById('valid-sel-total'); if (t) t.textContent = fmtMoeda(tot, 2);
+  const vis = [...document.querySelectorAll('#tabela-validador tbody tr')].filter(tr => tr.style.display !== 'none').map(tr=>byId[String(tr.dataset.pid)]).filter(Boolean);
+  const vi = document.getElementById('valid-vis-info');
+  if (vi) vi.textContent = `Na tela (com filtros): ${vis.length} · ${fmtMoeda(vis.reduce((s,p)=>s + Number(p.valor||0), 0), 2)}`;
+}
+async function salvarFaturaNota(id, valor, el){
+  const p = (STATE.pagamentos||[]).find(x => String(x.id) === String(id));
+  const antes = p ? (p.fatura_cartao || '') : '';
+  try {
+    const { error } = await sb.from('pagamentos').update({ fatura_cartao: valor || null, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error){ if (colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
+    if (p) p.fatura_cartao = valor || null;
+    const tr = el && el.closest('tr'); if (tr) tr.dataset.fat = valor || '';
+    if (el){ el.classList.add('ring-1','ring-green-500'); setTimeout(()=>el.classList.remove('ring-1','ring-green-500'), 900); }
+  } catch(e){
+    if (el) el.value = antes;
+    alert('Erro ao salvar a fatura: ' + (e.message||e));
+  }
+}
+async function aplicarFaturaSelecionadas(){
+  const ids = [...document.querySelectorAll('.chk-validar:checked')].map(c=>c.dataset.pid);
+  const sel = document.getElementById('valid-fatura-massa')?.value || '';
+  if (!ids.length){ alert('Marca ao menos uma linha.'); return; }
+  if (!sel){ alert('Escolhe a fatura do cartão.'); return; }
+  const valor = sel === '__sem' ? null : sel;
+  const txt = valor ? `fatura ${nrFaturaLabel(valor)}` : 'sem fatura';
+  if (!confirm(`Colocar ${ids.length} lançamento${ids.length===1?'':'s'} em ${txt}?`)) return;
+  try {
+    const { error } = await sb.from('pagamentos').update({ fatura_cartao: valor, updated_at: new Date().toISOString() }).in('id', ids);
+    if (error){ if (colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
+    const set = new Set(ids.map(String));
+    (STATE.pagamentos||[]).forEach(p => { if (set.has(String(p.id))) p.fatura_cartao = valor; });
+    document.querySelectorAll('#tabela-validador tbody tr').forEach(tr => {
+      if (!set.has(String(tr.dataset.pid))) return;
+      tr.dataset.fat = valor || '';
+      const s2 = tr.querySelector('.nr-fatura-sel'); if (s2) s2.value = valor || '';
+    });
+    filtrarValidador();
+  } catch(e){ alert('Erro: ' + (e.message||e)); }
+}
+
+// Preview do anexo ao passar o mouse no ícone (imagem; PDF abre a 1ª página no visualizador do navegador).
+const _nrPrevUrl = {}; // path -> { url, ate }
+let _nrPrevTok = 0;
+function nrAnexoBtnHTML(p){
+  if (!p.anexo_url) return '<span class="text-ink-600">—</span>';
+  const path = escapeHtml(p.anexo_url).replace(/'/g, '&#39;');
+  return `<button onclick="baixarAnexo('${p.anexo_url}')" onmouseenter="nrPreviewAnexo(event, this.dataset.path)" onmouseleave="nrPreviewFechar()" data-path="${path}" class="text-azul-400 hover:text-azul" title="Abrir anexo (passe o mouse para pré-visualizar)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>`;
+}
+function nrPreviewFechar(){
+  _nrPrevTok++;
+  const box = document.getElementById('nr-preview-pop');
+  if (box){ box.style.display = 'none'; box.innerHTML = ''; }
+}
+function nrPreviewAnexo(ev, path){
+  if (!path) return;
+  const btn = ev.currentTarget;
+  const tok = ++_nrPrevTok;
+  setTimeout(async () => {
+    if (tok !== _nrPrevTok) return;
+    let box = document.getElementById('nr-preview-pop');
+    if (!box){
+      box = document.createElement('div');
+      box.id = 'nr-preview-pop';
+      box.className = 'fixed rounded-xl border border-white/10 bg-[#0a0f1c] shadow-2xl p-2';
+      box.style.zIndex = '80'; box.style.pointerEvents = 'none';
+      document.body.appendChild(box);
+    }
+    const W = 400, H = 500;
+    const r = btn.getBoundingClientRect();
+    let left = r.right + 12; if (left + W > window.innerWidth - 8) left = Math.max(8, r.left - W - 12);
+    let top = Math.min(Math.max(8, r.top - H/2), Math.max(8, window.innerHeight - H - 8));
+    box.style.left = left + 'px'; box.style.top = top + 'px'; box.style.width = W + 'px';
+    box.innerHTML = `<div class="text-xs text-ink-400 p-6 text-center">Carregando pré-visualização…</div>`;
+    box.style.display = 'block';
+    try {
+      let c = _nrPrevUrl[path];
+      if (!c || c.ate < Date.now()){
+        const { data, error } = await sb.storage.from('comprovantes').createSignedUrl(path, 300);
+        if (error) throw error;
+        c = _nrPrevUrl[path] = { url: data.signedUrl, ate: Date.now() + 240000 };
+      }
+      if (tok !== _nrPrevTok) return;
+      const isPdf = /\.pdf$/i.test(path);
+      box.innerHTML = '';
+      if (isPdf){
+        const fr = document.createElement('iframe');
+        fr.src = c.url + '#page=1&toolbar=0&navpanes=0&view=FitH';
+        fr.style.cssText = `width:100%;height:${H-30}px;border:0;border-radius:8px;background:#fff`;
+        box.appendChild(fr);
+      } else {
+        const img = document.createElement('img');
+        img.src = c.url; img.alt = 'NF';
+        img.style.cssText = `display:block;max-width:100%;max-height:${H-30}px;margin:0 auto;border-radius:8px;object-fit:contain`;
+        img.onerror = () => { if (tok === _nrPrevTok) box.innerHTML = `<div class="text-xs text-ink-400 p-6 text-center">Não dá pra pré-visualizar este arquivo aqui. Clique no ícone para abrir.</div>`; };
+        box.appendChild(img);
+      }
+      const leg = document.createElement('div');
+      leg.className = 'text-[10px] text-ink-500 mt-1 text-center';
+      leg.textContent = (isPdf ? 'PDF · ' : '') + 'clique no ícone para abrir o arquivo';
+      box.appendChild(leg);
+    } catch(e){
+      if (tok === _nrPrevTok) box.innerHTML = `<div class="text-xs text-red-400 p-6 text-center">Não consegui carregar a pré-visualização (${escapeHtml(e.message||String(e))}).</div>`;
+    }
+  }, 150);
+}
+
 function renderNotaRapida(){
   const aprovados = STATE.orcamentos.filter(o=>o.status==='Aprovada');
   // Última confirmação (pra mostrar depois de salvar)
@@ -6607,16 +6810,30 @@ function renderNotaRapida(){
 
     <!-- VALOR -->
     <div>
-      <label class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2 block">Valor ${moedaAtual().simbolo}</label>
+      <label class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2 block">Valor ${moedaAtual().simbolo} <span class="text-ink-500 normal-case font-normal ml-1">(total da nota)</span></label>
       <input id="nota-valor" type="text" inputmode="decimal" class="input input-brl text-3xl font-display font-bold text-center py-4" data-brl-decimals="2" value="0" placeholder="0,00">
+    </div>
+
+    <!-- PARCELAMENTO -->
+    <div>
+      <label class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2 block">Essa compra possui parcelamento?</label>
+      <div class="grid grid-cols-2 gap-3" id="nota-parc-btns">
+        <button type="button" class="nota-btn-cat" data-val="sim" onclick="escolherParcelamentoNR(this)" style="--sel-cor:#2E6BFF;--sel-bg:rgba(46,107,255,.15)">Sim</button>
+        <button type="button" class="nota-btn-cat sel" data-val="nao" onclick="escolherParcelamentoNR(this)" style="--sel-cor:#94A3B8;--sel-bg:rgba(148,163,184,.15)">Não</button>
+      </div>
+      <input id="nota-parcelado" type="hidden" value="nao">
+      <div id="nota-parcelas-wrap" class="hidden mt-3">
+        <label class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2 block" for="nota-parcelas">Número de parcelas</label>
+        <select id="nota-parcelas" class="input text-base py-3" onchange="nrAtualizarResumoParcelas()">${nrOpcoesParcelasHTML(null, true)}</select>
+        <div id="nota-parcelas-resumo" class="text-[11px] text-ink-400 mt-2">Cada parcela vira um lançamento no Validar NF Rápida.</div>
+      </div>
     </div>
 
     <!-- DESCRIÇÃO -->
     <div>
       <label class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold mb-2 block">O que é</label>
       <div class="grid grid-cols-2 gap-3" id="nota-oque-btns">
-        <button type="button" class="nota-btn-cat" data-val="Verba de Produção" onclick="escolherOQueE(this)" style="--sel-cor:#FF5722;--sel-bg:rgba(255,87,34,.15)">Verba de Produção</button>
-        <button type="button" class="nota-btn-cat" data-val="Alimentação" onclick="escolherOQueE(this)" style="--sel-cor:#4ADE80;--sel-bg:rgba(74,222,128,.15)">Alimentação</button>
+        ${opcoesOQueNR().map(o => { const cor = NR_OQUE_CORES[o] || '#FF5722'; return `<button type="button" class="nota-btn-cat" data-val="${escapeHtml(o)}" onclick="escolherOQueE(this)" style="--sel-cor:${cor};--sel-bg:${nrHex2rgba(cor,.15)}">${escapeHtml(o)}</button>`; }).join('')}
       </div>
       <input id="nota-descricao" type="hidden" value="">
     </div>
@@ -6650,6 +6867,23 @@ function renderNotaRapida(){
   `;
 }
 
+function escolherParcelamentoNR(btn){
+  document.querySelectorAll('#nota-parc-btns .nota-btn-cat').forEach(b=>b.classList.toggle('sel', b===btn));
+  const v = btn.dataset.val || 'nao';
+  const inp = document.getElementById('nota-parcelado'); if (inp) inp.value = v;
+  const w = document.getElementById('nota-parcelas-wrap'); if (w) w.classList.toggle('hidden', v !== 'sim');
+  if (v !== 'sim'){ const s = document.getElementById('nota-parcelas'); if (s) s.value = ''; }
+  nrAtualizarResumoParcelas();
+}
+function nrAtualizarResumoParcelas(){
+  const el = document.getElementById('nota-parcelas-resumo'); if (!el) return;
+  const n = parseInt(document.getElementById('nota-parcelas')?.value || '', 10);
+  const total = parseFloat(document.getElementById('nota-valor')?.dataset.numericValue || 0);
+  if (!n){ el.textContent = 'Cada parcela vira um lançamento no Validar NF Rápida.'; return; }
+  if (!total){ el.textContent = `${n} lançamento${n===1?'':'s'} (1/${n} a ${n}/${n}). O valor digitado acima é o total da compra.`; return; }
+  const v = nrDividirParcelas(total, n);
+  el.textContent = `${n} lançamento${n===1?'':'s'}: ${n}x de ${fmtMoeda(v[0],2)}` + (v[n-1] !== v[0] ? ` (a última de ${fmtMoeda(v[n-1],2)}, pelo arredondamento)` : '') + ` · total ${fmtMoeda(total,2)}.`;
+}
 function escolherOQueE(btn){
   document.querySelectorAll('#nota-oque-btns .nota-btn-cat').forEach(b=>b.classList.toggle('sel', b===btn));
   const inp = document.getElementById('nota-descricao'); if (inp) inp.value = btn.dataset.val || '';
@@ -6663,6 +6897,8 @@ function bindNotaRapida(){
   STATE.notaRapidaAprovados = (STATE.orcamentos || []).filter(o => o.status === 'Aprovada' || o.status === 'Aprovado');
   // Fecha dropdown ao clicar fora
   document.addEventListener('click', notaRapidaHandleOutside);
+  // Resumo do parcelamento acompanha o valor digitado
+  setTimeout(() => { const v = document.getElementById('nota-valor'); if (v){ v.addEventListener('input', nrAtualizarResumoParcelas); v.addEventListener('blur', nrAtualizarResumoParcelas); } }, 0);
 }
 
 function notaRapidaHandleOutside(e){
@@ -6790,7 +7026,10 @@ async function salvarNotaRapida(){
 
   if (!orcId){ alert('Escolhe o projeto (ID) primeiro.'); return; }
   if (!valor || valor <= 0){ alert('Coloca o valor da nota.'); return; }
-  if (!descricao){ alert('Escolhe o que é: Verba de Produção ou Alimentação.'); return; }
+  if (!descricao){ alert('Escolhe o que é (ex.: Verba de Produção ou Alimentação).'); return; }
+  const parcelado = (document.getElementById('nota-parcelado')?.value || 'nao') === 'sim';
+  const nParcelas = parseInt(document.getElementById('nota-parcelas')?.value || '', 10) || 0;
+  if (parcelado && !nParcelas){ alert('Escolhe o número de parcelas (01x a 21x).'); return; }
   if (!arquivo){ alert('Anexa a foto ou o arquivo da nota antes de salvar — é obrigatório.'); return; }
   if (finalCartao && finalCartao.length !== 4){ alert('Final do cartão precisa ter 4 dígitos ou ficar em branco.'); return; }
 
@@ -6826,14 +7065,24 @@ async function salvarNotaRapida(){
       created_by: user?.id || null,
       updated_at: new Date().toISOString()
     };
-    const { error } = await sb.from('pagamentos').insert({...dados, pais: STATE.pais});
-    if (error) throw error;
+    let linhas;
+    if (parcelado){
+      // Uma linha por parcela; o valor digitado é o total (sobra do arredondamento na última)
+      const valores = nrDividirParcelas(valor, nParcelas);
+      const grupo = nrUuid();
+      linhas = valores.map((v, i) => ({ ...dados, valor: v, parcela_grupo: grupo, parcela_num: i + 1, parcela_total: nParcelas, pais: STATE.pais }));
+    } else {
+      linhas = [{ ...dados, pais: STATE.pais }];
+    }
+    const { error } = await sb.from('pagamentos').insert(linhas.length === 1 ? linhas[0] : linhas);
+    if (error){ if (parcelado && colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
 
     // Feedback + recarrega
     const orc = STATE.orcamentos.find(o=>o.id===orcId);
+    const vParc = parcelado ? nrDividirParcelas(valor, nParcelas) : null;
     STATE.ultimaNotaRegistrada = {
-      msg: `${moedaAtual().simbolo} ${fmtNumBR(valor,2)} registrado em ${orc?.cliente||orcId}`,
-      detalhe: `${categoria === 'cache' ? 'Cachê' : categoria === 'midia' ? 'Mídia' : 'Produção'} · ${descricao}${anexoPath?' · anexo ✓':''}`
+      msg: `${moedaAtual().simbolo} ${fmtNumBR(valor,2)} registrado em ${orc?.cliente||orcId}` + (parcelado ? ` em ${nParcelas}x` : ''),
+      detalhe: `${categoria === 'cache' ? 'Cachê' : categoria === 'midia' ? 'Mídia' : 'Produção'} · ${descricao}` + (parcelado ? ` · ${nParcelas} parcela${nParcelas===1?'':'s'} de ${moedaAtual().simbolo} ${fmtNumBR(vParc[0],2)}` + (vParc[nParcelas-1] !== vParc[0] ? ` (última ${moedaAtual().simbolo} ${fmtNumBR(vParc[nParcelas-1],2)})` : '') : '') + `${anexoPath?' · anexo ✓':''}`
     };
     await carregarPagamentos();
     render();
@@ -7871,7 +8120,7 @@ function renderValidadorNotas(){
   if (STATE.validadorAba === 'validadas') return renderValidadasNotas(naoValidados.length);
   const orcById = Object.fromEntries((STATE.orcamentos||[]).map(o=>[String(o.id), o]));
   // Ordena por data_compra desc
-  naoValidados.sort((a,b)=> String(b.data_compra||b.data_pagamento||'').localeCompare(String(a.data_compra||a.data_pagamento||'')));
+  naoValidados.sort((a,b)=> String(b.data_compra||b.data_pagamento||'').localeCompare(String(a.data_compra||a.data_pagamento||'')) || String(a.parcela_grupo||'').localeCompare(String(b.parcela_grupo||'')) || (a.parcela_num||0)-(b.parcela_num||0));
 
   const totalPendente = naoValidados.reduce((s,p)=>s + Number(p.valor||0), 0);
 
@@ -7890,6 +8139,7 @@ function renderValidadorNotas(){
         <input id="valid-cartao-filtro" type="text" placeholder="Só cartão XXXX" maxlength="4" inputmode="numeric" class="input py-2 text-sm font-mono" style="width:130px" oninput="filtrarValidador()">
         <input id="valid-de" type="date" class="input py-2 text-sm" title="Compra a partir de" oninput="filtrarValidador()">
         <input id="valid-ate" type="date" class="input py-2 text-sm" title="Compra até" oninput="filtrarValidador()">
+        ${nrFiltroFaturaHTML()}
       </div>
     </div>
 
@@ -7898,6 +8148,8 @@ function renderValidadorNotas(){
       <div class="card p-4"><div class="text-[10px] uppercase tracking-widest text-ink-400 font-semibold">Valor pendente</div><div class="font-display font-bold text-2xl mt-1">${fmtMoeda(totalPendente,2)}</div></div>
       <div class="card p-4"><div class="text-[10px] uppercase tracking-widest text-ink-400 font-semibold">Ações em massa</div><div class="flex gap-2 mt-2"><button class="btn btn-primary text-xs py-1.5" onclick="selecionarTodasValidacao(true)">Marcar todas</button><button class="btn btn-ghost text-xs py-1.5" onclick="validarSelecionadas()">Validar selecionadas</button></div></div>
     </div>
+
+    ${naoValidados.length ? nrBarraSelecaoHTML() : ''}
 
     <div class="card p-0 overflow-hidden">
       ${naoValidados.length === 0 ? '<div class="p-10 text-center text-ink-400"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2" class="mx-auto mb-3"><polyline points="20 6 9 17 4 12"/></svg><div class="font-bold text-green-400">Tudo validado!</div><div class="text-sm mt-1">Nenhuma nota rápida esperando validação.</div></div>' :
@@ -7909,6 +8161,8 @@ function renderValidadorNotas(){
             <th class="p-3">Cliente</th>
             <th class="p-3">Final cartão</th>
             <th class="p-3 text-right">Valor</th>
+            <th class="p-3 text-center" title="Parcela desta linha (ex.: 3/10). — = sem parcelamento">Parcela</th>
+            <th class="p-3" title="Fatura do cartão a que a despesa pertence">Fatura cartão</th>
             <th class="p-3">Data compra</th>
             <th class="p-3">Data lanç.</th>
             <th class="p-3">O que é</th>
@@ -7923,16 +8177,18 @@ function renderValidadorNotas(){
             const orc = orcById[String(p.orcamento_id)];
             const cliente = orc ? escapeHtml(orc.cliente || '—') + (orc.projeto ? ' · ' + escapeHtml(orc.projeto) : '') : '<span class="text-yellow-400">⚠ não encontrado</span>';
             return `
-              <tr class="border-t border-white/5 hover:bg-white/5" data-cli="${(orc?.cliente||'').toLowerCase()}" data-jid="${String(p.orcamento_id).toLowerCase()}" data-cartao="${p.final_cartao||''}" data-dc="${p.data_compra||''}" data-pid="${p.id}">
-                <td class="p-3"><input type="checkbox" class="chk-validar" data-pid="${p.id}"></td>
+              <tr class="border-t border-white/5 hover:bg-white/5" data-cli="${(orc?.cliente||'').toLowerCase()}" data-jid="${String(p.orcamento_id).toLowerCase()}" data-cartao="${p.final_cartao||''}" data-dc="${p.data_compra||''}" data-fat="${p.fatura_cartao||''}" data-pid="${p.id}">
+                <td class="p-3"><input type="checkbox" class="chk-validar" data-pid="${p.id}" onchange="atualizarSubtotalSelecionadasNR()"></td>
                 <td class="p-3 font-mono font-bold text-laranja">${escapeHtml(String(p.orcamento_id))}</td>
                 <td class="p-3">${cliente}</td>
                 <td class="p-3 font-mono text-center ${p.final_cartao?'':'text-ink-600'}">${p.final_cartao ? '••••'+p.final_cartao : '—'}</td>
                 <td class="p-3 text-right font-bold tabular-nums">${fmtMoeda(p.valor, 2)}</td>
+                <td class="p-3 text-center tabular-nums whitespace-nowrap ${p.parcela_total?'':'text-ink-600'}">${nrParcelaLabel(p)}</td>
+                ${nrFaturaCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap">${p.data_compra ? fmtData(p.data_compra) : '<span class="text-ink-600">—</span>'}</td>
                 <td class="p-3 tabular-nums text-ink-400 whitespace-nowrap">${fmtData(p.data_pagamento)}</td>
                 <td class="p-3 max-w-[260px] truncate" title="${escapeHtml(p.descricao||'')}">${escapeHtml(p.descricao||'—')}</td>
-                <td class="p-3 text-center">${p.anexo_url ? `<button onclick="baixarAnexo('${p.anexo_url}')" class="text-azul-400 hover:text-azul" title="Abrir anexo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>` : '<span class="text-ink-600">—</span>'}</td>
+                <td class="p-3 text-center">${nrAnexoBtnHTML(p)}</td>
                 <td class="p-3 max-w-[180px] truncate text-ink-300 text-xs" title="${escapeHtml(p.obs||'')}">${escapeHtml(p.obs||'—')}</td>
                 ${nfRegistradoPorCelula(p)}
                 <td class="p-3">
@@ -7962,7 +8218,7 @@ function abasValidadorHTML(nPend){
 function renderValidadasNotas(nPend){
   const validados = (STATE.pagamentos||[]).filter(p => p.origem === 'nota_rapida' && p.validado);
   const orcById = Object.fromEntries((STATE.orcamentos||[]).map(o=>[String(o.id), o]));
-  validados.sort((a,b)=> String(b.validado_em||'').localeCompare(String(a.validado_em||'')));
+  validados.sort((a,b)=> String(b.validado_em||'').localeCompare(String(a.validado_em||'')) || String(a.parcela_grupo||'').localeCompare(String(b.parcela_grupo||'')) || (a.parcela_num||0)-(b.parcela_num||0));
   const total = validados.reduce((s,p)=>s + Number(p.valor||0), 0);
   const mesAtual = new Date().toISOString().slice(0,7);
   const noMes = validados.filter(p => String(p.validado_em||'').slice(0,7) === mesAtual);
@@ -7983,6 +8239,7 @@ function renderValidadasNotas(nPend){
         <input id="valid-cartao-filtro" type="text" placeholder="Só cartão XXXX" maxlength="4" inputmode="numeric" class="input py-2 text-sm font-mono" style="width:130px" oninput="filtrarValidador()">
         <input id="valid-de" type="date" class="input py-2 text-sm" title="Compra a partir de" oninput="filtrarValidador()">
         <input id="valid-ate" type="date" class="input py-2 text-sm" title="Compra até" oninput="filtrarValidador()">
+        ${nrFiltroFaturaHTML()}
       </div>
     </div>
 
@@ -7992,15 +8249,20 @@ function renderValidadasNotas(nPend){
       <div class="card p-4"><div class="text-[10px] uppercase tracking-widest text-ink-400 font-semibold">Validado neste mês</div><div class="font-display font-bold text-2xl mt-1">${fmtMoeda(totalMes,2)}</div><div class="text-xs text-ink-300 mt-1">${noMes.length} lançamento${noMes.length===1?'':'s'}</div></div>
     </div>
 
+    ${validados.length ? nrBarraSelecaoHTML() : ''}
+
     <div class="card p-0 overflow-hidden">
       ${validados.length === 0 ? '<div class="p-10 text-center text-ink-400">Nenhuma nota validada ainda.</div>' :
       `<div class="overflow-x-auto"><table class="w-full text-sm" id="tabela-validador">
         <thead class="bg-white/5">
           <tr class="text-[10px] uppercase tracking-widest text-ink-400 text-left">
+            <th class="p-3 w-[36px]"><input type="checkbox" onclick="selecionarTodasValidacao(this.checked)"></th>
             <th class="p-3">ID Job</th>
             <th class="p-3">Cliente</th>
             <th class="p-3">Final cartão</th>
             <th class="p-3 text-right">Valor</th>
+            <th class="p-3 text-center" title="Parcela desta linha (ex.: 3/10). — = sem parcelamento">Parcela</th>
+            <th class="p-3" title="Fatura do cartão a que a despesa pertence">Fatura cartão</th>
             <th class="p-3">Data compra</th>
             <th class="p-3">O que é</th>
             <th class="p-3">OBS</th>
@@ -8017,15 +8279,18 @@ function renderValidadasNotas(nPend){
             const cliente = orc ? escapeHtml(orc.cliente || '—') + (orc.projeto ? ' · ' + escapeHtml(orc.projeto) : '') : '<span class="text-yellow-400">⚠ não encontrado</span>';
             const vem = p.validado_em ? new Date(p.validado_em).toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
             return `
-              <tr class="border-t border-white/5 hover:bg-white/5" data-cli="${(orc?.cliente||'').toLowerCase()}" data-jid="${String(p.orcamento_id).toLowerCase()}" data-cartao="${p.final_cartao||''}" data-dc="${p.data_compra||''}" data-pid="${p.id}">
+              <tr class="border-t border-white/5 hover:bg-white/5" data-cli="${(orc?.cliente||'').toLowerCase()}" data-jid="${String(p.orcamento_id).toLowerCase()}" data-cartao="${p.final_cartao||''}" data-dc="${p.data_compra||''}" data-fat="${p.fatura_cartao||''}" data-pid="${p.id}">
+                <td class="p-3"><input type="checkbox" class="chk-validar" data-pid="${p.id}" onchange="atualizarSubtotalSelecionadasNR()"></td>
                 <td class="p-3 font-mono font-bold text-laranja">${escapeHtml(String(p.orcamento_id))}</td>
                 <td class="p-3">${cliente}</td>
                 <td class="p-3 font-mono text-center ${p.final_cartao?'':'text-ink-600'}">${p.final_cartao ? '••••'+p.final_cartao : '—'}</td>
                 <td class="p-3 text-right font-bold tabular-nums">${fmtMoeda(p.valor, 2)}</td>
+                <td class="p-3 text-center tabular-nums whitespace-nowrap ${p.parcela_total?'':'text-ink-600'}">${nrParcelaLabel(p)}</td>
+                ${nrFaturaCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap">${p.data_compra ? fmtData(p.data_compra) : '<span class="text-ink-600">—</span>'}</td>
                 <td class="p-3 max-w-[220px] truncate" title="${escapeHtml(p.descricao||'')}">${escapeHtml(p.descricao||'—')}</td>
                 <td class="p-3 max-w-[160px] truncate text-ink-300 text-xs" title="${escapeHtml(p.obs||'')}">${escapeHtml(p.obs||'—')}</td>
-                <td class="p-3 text-center">${p.anexo_url ? `<button onclick="baixarAnexo('${p.anexo_url}')" class="text-azul-400 hover:text-azul" title="Abrir anexo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></button>` : '<span class="text-ink-600">—</span>'}</td>
+                <td class="p-3 text-center">${nrAnexoBtnHTML(p)}</td>
                 ${nfRegistradoPorCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap text-green-400">${vem}</td>
                 <td class="p-3 text-xs text-ink-300">${quem(p)}</td>
@@ -8049,8 +8314,13 @@ function abrirEdicaoNota(id){
   const div = document.createElement('div');
   div.id = 'modal-edit-nota';
   div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
-  const opcoesOQue = ['Verba de Produção','Alimentação'];
+  const opcoesOQue = opcoesOQueNR();
   const descAtual = p.descricao || '';
+  // Parcelamento: as parcelas da mesma compra (parcela_grupo); sem grupo = só esta linha
+  const grupoRows = nrLinhasDoGrupo(p);
+  const nAtual = p.parcela_total || 1;
+  const totalGrupo = grupoRows.reduce((s,x)=>s + Number(x.valor||0), 0);
+  const algumaValidada = grupoRows.some(x => x.validado);
   const descNaLista = opcoesOQue.includes(descAtual);
   div.innerHTML = `
     <div class="card p-6 w-full max-w-lg max-h-[92vh] overflow-y-auto" onclick="event.stopPropagation()">
@@ -8087,6 +8357,20 @@ function abrirEdicaoNota(id){
           <label class="text-xs text-ink-400">OBS</label>
           <textarea id="en-obs" rows="2" class="input mt-1">${escapeHtml(p.obs||'')}</textarea>
         </div>
+        <div class="md:col-span-2 rounded-lg border border-white/10 p-3">
+          <label class="text-xs text-ink-400" for="en-parcelas">Parcelamento</label>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+            <select id="en-parcelas" class="input" data-atual="${nAtual}" onchange="nrEdicaoParcelasMudou('${p.id}')" ${algumaValidada ? 'disabled' : ''}>
+              <option value="1" ${nAtual===1?'selected':''}>Sem parcelamento</option>
+              ${nrOpcoesParcelasHTML(nAtual>1?nAtual:null, false).replace('<option value="1" >01x</option>','')}
+            </select>
+            <div id="en-total-wrap" class="hidden">
+              <label class="text-[10px] text-ink-400 block -mt-4 mb-0.5" for="en-total">Valor total da compra</label>
+              <input id="en-total" type="text" inputmode="decimal" class="input" value="${fmtNumBR(totalGrupo,2)}" oninput="nrEdicaoParcelasMudou('${p.id}')" title="Valor total da compra, que será dividido pelas parcelas">
+            </div>
+          </div>
+          <div id="en-parc-info" class="text-[11px] text-ink-400 mt-2">${p.parcela_total ? `Esta é a parcela <b>${nrParcelaLabel(p)}</b>. Compra de ${fmtMoeda(totalGrupo,2)} em ${p.parcela_total} parcela${p.parcela_total===1?'':'s'}.` : 'Lançamento sem parcelamento. Escolha 02x a 21x para dividir: as linhas novas são criadas ao salvar.'}${algumaValidada ? '<div class="text-yellow-400 mt-1">Há parcelas já validadas nesta compra: desfaça a validação delas para mudar o número de parcelas.</div>' : ''}</div>
+        </div>
         <div class="md:col-span-2">
           <label class="text-xs text-ink-400">Anexo</label>
           <div class="flex items-center gap-2 mt-1 flex-wrap">
@@ -8104,6 +8388,67 @@ function abrirEdicaoNota(id){
     </div>`;
   div.addEventListener('click', ()=>div.remove());
   document.body.appendChild(div);
+}
+function nrLinhasDoGrupo(p){
+  if (!p || !p.parcela_grupo) return p ? [p] : [];
+  return (STATE.pagamentos||[]).filter(x => x.parcela_grupo === p.parcela_grupo).sort((a,b)=>(a.parcela_num||0)-(b.parcela_num||0));
+}
+function nrLerValorBR(str){ const n = parseFloat(String(str||'').replace(/\./g,'').replace(',','.')); return isNaN(n) ? 0 : n; }
+function nrEdicaoParcelasMudou(id){
+  const p = (STATE.pagamentos||[]).find(x => String(x.id) === String(id)); if (!p) return;
+  const sel = document.getElementById('en-parcelas');
+  const novo = parseInt(sel?.value || '1', 10) || 1;
+  const atual = parseInt(sel?.dataset.atual || '1', 10) || 1;
+  const wrap = document.getElementById('en-total-wrap');
+  const info = document.getElementById('en-parc-info');
+  const grupo = nrLinhasDoGrupo(p);
+  if (novo === atual){ if (wrap) wrap.classList.add('hidden'); return; }
+  if (wrap) wrap.classList.remove('hidden');
+  // Sem grupo, o total acompanha o campo Valor
+  if (!p.parcela_grupo){ const t = document.getElementById('en-total'); const v = document.getElementById('en-valor'); if (t && v && document.activeElement !== t) t.value = v.value; }
+  const total = nrLerValorBR(document.getElementById('en-total')?.value);
+  const v = nrDividirParcelas(total, novo);
+  let txt = novo === 1 ? `Vai virar um lançamento só, de ${fmtMoeda(total,2)}.` : `Vai ficar ${novo}x de ${fmtMoeda(v[0],2)}` + (v[novo-1] !== v[0] ? ` (última ${fmtMoeda(v[novo-1],2)})` : '') + `, total ${fmtMoeda(total,2)}.`;
+  if (novo > grupo.length) txt += ` ${novo - grupo.length} linha${novo-grupo.length===1?'':'s'} nova${novo-grupo.length===1?'':'s'} ser${novo-grupo.length===1?'á criada':'ão criadas'} ao salvar.`;
+  if (novo < grupo.length) txt += ` <span class="text-yellow-400">${grupo.length - novo} parcela${grupo.length-novo===1?'':'s'} a mais ser${grupo.length-novo===1?'á excluída':'ão excluídas'} ao salvar.</span>`;
+  txt += ' O valor que vale é o total ao lado (o campo Valor acima é ignorado). Projeto, data, o que é, cartão, OBS e anexo deste formulário valem para todas as parcelas.';
+  if (info) info.innerHTML = txt;
+}
+// Muda o número de parcelas de uma compra (todas as linhas pendentes): reparte o total, cria ou exclui linhas.
+async function nrReparcelarNota(p, comuns, novoN, total){
+  const grupo = nrLinhasDoGrupo(p);
+  if (grupo.some(x => x.validado)) throw new Error('Há parcelas já validadas nesta compra. Desfaça a validação delas primeiro.');
+  if (!total || total <= 0) throw new Error('Valor total inválido.');
+  const valores = nrDividirParcelas(total, novoN);
+  const gid = novoN > 1 ? (p.parcela_grupo || nrUuid()) : null;
+  const excedentes = grupo.slice(novoN);
+  if (excedentes.length && !confirm(`A compra vai de ${grupo.length} para ${novoN} parcela${novoN===1?'':'s'}: ${excedentes.length} lançamento${excedentes.length===1?'':'s'} a mais ser${excedentes.length===1?'á excluído':'ão excluídos'}. Continuar?`)) return false;
+  const parc = i => novoN > 1 ? { parcela_grupo: gid, parcela_num: i + 1, parcela_total: novoN } : { parcela_grupo: null, parcela_num: null, parcela_total: null };
+  // 1) linhas novas
+  const novas = [];
+  for (let i = grupo.length; i < novoN; i++){
+    novas.push({
+      orcamento_id: comuns.orcamento_id, data_pagamento: p.data_pagamento, categoria: p.categoria || 'producao', status: 'A pagar',
+      fornecedor: p.fornecedor || null, origem: 'nota_rapida', validado: false, created_by: p.created_by || null, pais: p.pais || STATE.pais,
+      data_compra: comuns.data_compra, descricao: comuns.descricao, final_cartao: comuns.final_cartao, obs: comuns.obs, anexo_url: comuns.anexo_url,
+      valor: valores[i], updated_at: new Date().toISOString(), ...parc(i)
+    });
+  }
+  if (novas.length){
+    const { error } = await sb.from('pagamentos').insert(novas);
+    if (error){ if (colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
+  }
+  // 2) linhas que ficam: renumera e reparte o valor
+  for (let i = 0; i < Math.min(grupo.length, novoN); i++){
+    const { error } = await sb.from('pagamentos').update({ ...comuns, valor: valores[i], ...parc(i), updated_at: new Date().toISOString() }).eq('id', grupo[i].id).eq('validado', false);
+    if (error){ if (colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
+  }
+  // 3) parcelas a mais (só pendentes, depois da confirmação acima)
+  if (excedentes.length){
+    const { error } = await sb.from('pagamentos').delete().in('id', excedentes.map(x=>x.id)).eq('validado', false);
+    if (error) throw error;
+  }
+  return true;
 }
 async function salvarEdicaoNota(id){
   const p = (STATE.pagamentos||[]).find(x => String(x.id) === String(id));
@@ -8132,8 +8477,19 @@ async function salvarEdicaoNota(id){
     }
     const { data: { user } } = await sb.auth.getUser();
     const payload = { orcamento_id: orcId, valor, data_compra: dataCompra, descricao, final_cartao: finalCartao || null, obs: obs || null, anexo_url: anexoPath, updated_at: new Date().toISOString() };
+    const selParc = document.getElementById('en-parcelas');
+    const novoN = parseInt(selParc?.value || '1', 10) || 1;
+    const atualN = parseInt(selParc?.dataset.atual || '1', 10) || 1;
+    if (selParc && !selParc.disabled && novoN !== atualN){
+      const { valor: _v, updated_at: _u, ...comuns } = payload;
+      const total = nrLerValorBR(document.getElementById('en-total')?.value);
+      const ok = await nrReparcelarNota(p, comuns, novoN, total);
+      if (!ok){ btn.disabled = false; btn.textContent = 'Salvar'; return; }
+      try { await sb.from('usuarios_auditoria').insert({ acao: 'reparcelar_nota_rapida', alvo: String(id), por: (user?.email||'').toLowerCase() }); } catch(e){}
+    } else {
     const { error } = await sb.from('pagamentos').update(payload).eq('id', id).eq('validado', false);
     if (error) throw error;
+    }
     try { await sb.from('usuarios_auditoria').insert({ acao: 'edit_nota_rapida', alvo: String(id), por: (user?.email||'').toLowerCase() }); } catch(e){}
     document.getElementById('modal-edit-nota')?.remove();
     await carregarPagamentos();
@@ -8204,7 +8560,7 @@ function abrirRelatorioNfRapida(){
         <input id="nr-rel-ate" type="date" class="input py-2 text-sm w-full" max="${hoje}">
       </div>
     </div>
-    <div id="nr-rel-status-msg" class="text-xs text-ink-400 mt-3">A planilha inclui foto (link da plataforma, que pede login, e link assinado válido por ${RELATORIO_NF_ANEXO_VALIDADE_DIAS} dias), ID do projeto, valor, tipo, final do cartão, data da compra, observações, status, quem registrou e quando, e o total dos valores. Nenhum e-mail entra na planilha.</div>
+    <div id="nr-rel-status-msg" class="text-xs text-ink-400 mt-3">A planilha inclui foto (link da plataforma, que pede login, e link assinado válido por ${RELATORIO_NF_ANEXO_VALIDADE_DIAS} dias), ID do projeto, valor, parcela, fatura do cartão, tipo, final do cartão, data da compra, observações, status, quem registrou e quando, e o total dos valores. Nenhum e-mail entra na planilha.</div>
     <div class="flex justify-end gap-2 mt-5">
       <button class="btn btn-ghost" onclick="fecharModal()">Cancelar</button>
       <button id="nr-rel-btn" class="btn btn-primary" onclick="baixarRelatorioNfRapida()">Baixar planilha (.xlsx)</button>
@@ -8266,14 +8622,21 @@ function montarWorkbookRelatorioNfRapida(lista, linkDireto){
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return fmtData ? fmtData(s) : s;
     try { return new Date(s).toLocaleString('pt-BR'); } catch(e){ return s; }
   };
-  const header = ['Foto (plataforma, com login)','Link da foto (assinado, '+RELATORIO_NF_ANEXO_VALIDADE_DIAS+' dias)','ID do projeto','Valor','Tipo','Final do cartão','Data da compra','Observações','Status','Registrado por','Registrado em'];
+  const header = ['Foto (plataforma, com login)','Link da foto (assinado, '+RELATORIO_NF_ANEXO_VALIDADE_DIAS+' dias)','ID do projeto','Valor','Parcela','Fatura do cartão','Tipo','Final do cartão','Data da compra','Observações','Status','Registrado por','Registrado em'];
   const rows = [header];
+  const locais = Object.fromEntries((STATE.pagamentos||[]).map(x=>[String(x.id), x])); // se a função do banco ainda não devolver parcela/fatura
   lista.forEach(p => {
+    const loc = locais[String(p.id)] || {};
+    const pt = p.parcela_total != null ? p.parcela_total : loc.parcela_total;
+    const pn = p.parcela_num != null ? p.parcela_num : loc.parcela_num;
+    const fat = p.fatura_cartao !== undefined ? p.fatura_cartao : loc.fatura_cartao;
     rows.push([
       p.anexo_path ? linkAnexoPlataforma(p.id) : '',
       p.anexo_path ? (linkDireto[p.anexo_path] || '') : '',
       p.orcamento_id || '',
       dec(p.valor),
+      pt ? `${pn}/${pt}` : '—',
+      nrFaturaLabel(fat) || '',
       p.tipo || '',
       p.final_cartao || '',
       p.data_compra ? fmtDt(p.data_compra) : '',
@@ -8284,9 +8647,9 @@ function montarWorkbookRelatorioNfRapida(lista, linkDireto){
     ]);
   });
   const total = lista.reduce((s,p)=>s+dec(p.valor),0);
-  rows.push(['TOTAL','','', total,'','','','','','','']);
+  rows.push(['TOTAL','','', total,'','','','','','','','','']);
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{wch:42},{wch:42},{wch:16},{wch:12},{wch:20},{wch:14},{wch:14},{wch:30},{wch:12},{wch:22},{wch:20}];
+  ws['!cols'] = [{wch:42},{wch:42},{wch:16},{wch:12},{wch:9},{wch:14},{wch:20},{wch:14},{wch:14},{wch:30},{wch:12},{wch:22},{wch:20}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Nota rápida');
   return wb;
@@ -8309,11 +8672,12 @@ async function exportarCSVValidador(){
       (data||[]).forEach(r => { if (r.signedUrl) linkDireto[r.path] = r.signedUrl; });
     } catch(e){ console.warn('links assinados:', e); alert('Não consegui gerar os links diretos dos anexos (' + (e.message||e) + '). O CSV sai só com o link da plataforma.'); }
   }
-  const rows = [['ID Job','Cliente','Projeto','Final cartao','Valor','Data compra','Data lancamento','O que e','OBS','Registrado por','Anexo',`Link anexo (Supabase, valido ${CSV_ANEXO_VALIDADE_DIAS} dias)`,'Link anexo (plataforma)','Situacao','Validado em','Validado por','Moeda']];
+  const rows = [['ID Job','Cliente','Projeto','Final cartao','Valor','Parcela','Fatura cartao','Data compra','Data lancamento','O que e','OBS','Registrado por','Anexo',`Link anexo (Supabase, valido ${CSV_ANEXO_VALIDADE_DIAS} dias)`,'Link anexo (plataforma)','Situacao','Validado em','Validado por','Moeda']];
   lista.forEach(p => {
     const orc = orcById[String(p.orcamento_id)] || {};
     rows.push([
       p.orcamento_id, orc.cliente||'', orc.projeto||'', p.final_cartao||'', dec(p.valor),
+      p.parcela_total ? `${p.parcela_num} de ${p.parcela_total}` : '', nrFaturaLabel(p.fatura_cartao),
       p.data_compra ? fmtData(p.data_compra) : '', p.data_pagamento ? fmtData(p.data_pagamento) : '',
       p.descricao||'', p.obs||'', (r => r.txt === '—' ? '' : r.txt)(nfRegistradoPor(p)), p.anexo_url ? 'sim' : 'nao',
       p.anexo_url ? (linkDireto[p.anexo_url] || '') : '',
@@ -8323,7 +8687,7 @@ async function exportarCSVValidador(){
       STATE.pais === 'PT' ? 'EUR' : 'BRL'
     ]);
   });
-  rows.push(['TOTAL','','','', dec(lista.reduce((s,p)=>s+Number(p.valor||0),0)), '', '', '', '', '', '', '', '', '', '', '', '']);
+  rows.push(['TOTAL','','','', dec(lista.reduce((s,p)=>s+Number(p.valor||0),0)), '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
   const csv = rows.map(r=>r.map(v=>{
     const x = String(v==null?'':v);
     return x.includes(';')||x.includes(',')||x.includes('\n')||x.includes('"') ? '"'+x.replace(/"/g,'""')+'"' : x;
@@ -8342,6 +8706,7 @@ function filtrarValidador(){
   const cart  = (document.getElementById('valid-cartao-filtro')?.value || '').replace(/\D/g,'');
   const de    = document.getElementById('valid-de')?.value || '';
   const ate   = document.getElementById('valid-ate')?.value || '';
+  const fatF  = document.getElementById('valid-fatura-filtro')?.value || '';
   document.querySelectorAll('#tabela-validador tbody tr').forEach(tr => {
     const cli = tr.dataset.cli || '';
     const jid = tr.dataset.jid || '';
@@ -8352,8 +8717,12 @@ function filtrarValidador(){
     if (cart && cartao !== cart) mostra = false;
     if (de && dc && dc < de) mostra = false;
     if (ate && dc && dc > ate) mostra = false;
+    const fat = tr.dataset.fat || '';
+    if (fatF === '__sem' && fat) mostra = false;
+    if (fatF && fatF !== '__sem' && fat !== fatF) mostra = false;
     tr.style.display = mostra ? '' : 'none';
   });
+  atualizarSubtotalSelecionadasNR();
 }
 
 function selecionarTodasValidacao(checked){
@@ -8361,6 +8730,7 @@ function selecionarTodasValidacao(checked){
     const tr = c.closest('tr');
     if (tr && tr.style.display !== 'none') c.checked = checked;
   });
+  atualizarSubtotalSelecionadasNR();
 }
 
 async function validarNota(id){
@@ -8381,7 +8751,8 @@ async function validarNota(id){
 }
 
 async function validarSelecionadas(){
-  const ids = [...document.querySelectorAll('.chk-validar:checked')].map(c=>c.dataset.pid);
+  const pend = new Set((STATE.pagamentos||[]).filter(p=>p.origem==='nota_rapida' && !p.validado).map(p=>String(p.id)));
+  const ids = [...document.querySelectorAll('.chk-validar:checked')].map(c=>c.dataset.pid).filter(id=>pend.has(String(id)));
   if (ids.length === 0){ alert('Marca ao menos uma linha.'); return; }
   if (!confirm(`Validar ${ids.length} lançamento${ids.length===1?'':'s'}? Vão pra "Pago" no custo do job.`)) return;
   try {
