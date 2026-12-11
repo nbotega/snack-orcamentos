@@ -7717,11 +7717,27 @@ const BACKLOG_STATUS = {
 };
 const MESES_PT = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
-// Distribui a receita de um orçamento aprovado nos meses do ano-base
+// Pedido do Daniel (Financeiro, 11/12/2026): na aba Backlog, desconsiderar e não mostrar
+// orçamentos aprovados com receita zero. Receita nula, vazia, não numérica ou que aparece
+// como 0,00 (menos de meio centavo) conta como zero. Usa a mesma receitaTotal que o Backlog distribui.
+function backlogReceitaZero(c){
+  let v = c ? c.receitaTotal : null;
+  if (v == null) return true;
+  if (typeof v === 'string'){
+    v = v.trim();
+    if (v === '') return true;
+    v = v.replace(/[^\d,.-]/g, '');
+    if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+  }
+  const n = Number(v);
+  return !isFinite(n) || Math.abs(n) < 0.005;
+}
+
 function backlogLinhas(ano){
   const out = [];
   (STATE.orcamentos||[]).filter(o=>o.status==='Aprovada' && o.data_inicio && (o.meses||0)>0).forEach(o=>{
     const c = calcular(o);
+    if (backlogReceitaZero(c)) return; // aprovado com receita zero: fora do Backlog (lista, totais, filtros e CSV)
     const ini = new Date(o.data_inicio+'T00:00:00');
     const y0 = ini.getFullYear(), m0 = ini.getMonth(); // 0-based
     const porMes = c.receitaTotal / o.meses;
