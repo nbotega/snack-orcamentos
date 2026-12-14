@@ -989,7 +989,7 @@ function render() {
   if (r==='dashboard') el.innerHTML = renderDashboard();
   else if (r==='orcamentos') { el.innerHTML = renderListaOrcamentos(); setTimeout(()=>{ renderPLGrupo(); filtrarOrcs(); }, 0); }
   else if (r==='novo') { el.innerHTML = renderNovoOrcamento(STATE.ctx); bindNovoOrcamento(); }
-  else if (r==='detalhe') { el.innerHTML = renderNovoOrcamento(STATE.ctx); bindNovoOrcamento(); }
+  else if (r==='detalhe') { el.innerHTML = renderNovoOrcamento(STATE.ctx); bindNovoOrcamento(); snoJobMontar(STATE.ctx?.id); }
   else if (r==='comparador') { el.innerHTML = renderComparador(); bindComparador(); }
   else if (r==='clientes') el.innerHTML = renderClientes();
   else if (r==='cliente') el.innerHTML = renderClienteDetalhe(STATE.ctx);
@@ -999,7 +999,7 @@ function render() {
   else if (r==='validador') { el.innerHTML = renderValidadorNotas(); carregarNfRegistradoPor(); atualizarSubtotalSelecionadasNR(); }
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
   else if (r==='relatorio-mensal') el.innerHTML = renderRelatorioMensal();
-  else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); }
+  else if (r==='realizado') { el.innerHTML = renderRealizado(); carregarRealizados(); snoRealizadoMontar(); }
   else if (r==='custos-job' && !FEATURE_CUSTOS_JOB) { navigate(primeiraAbaPermitida()); return; } // recurso desligado: nunca abre a tela
   else if (r==='custos-job') { el.innerHTML = renderCustosJob(); if (!STATE.cj.sel) cjAtualizarLista(); cjAbrirCarregando(); }
   else if (r==='premissas') { el.innerHTML = renderPremissas(); bindPremissas(); }
@@ -1183,13 +1183,20 @@ async function bootAuth(){
       return;
     }
     if (session && session.user){
+      // Lê o hash ANTES de entrar(): entrar() navega pro dashboard e reescreve o hash
+      const hashRota = (location.hash||'').replace(/^#\/?/, '');
       await entrar();
       // Se URL já é #/nota-rapida OU user tem role only_notas, força tela mobile
-      const hashRota = (location.hash||'').replace(/^#\/?/, '');
       if (usuarioSoNotaRapida(session.user) || hashRota === 'nota-rapida'){
         STATE.route = 'nota-rapida'; render();
       } else if (hashRota.startsWith('anexo/')){
         navigate('anexo', hashRota.slice(6));
+      } else if (/^snorder\/SNO-\d{4}-\d{4}$/i.test(hashRota) && podeAba('snorder')){
+        STATE.snoAbrirNumero = hashRota.slice(8).toUpperCase();   // links dos e-mails de NF
+        navigate('snorder');
+      } else if (hashRota.startsWith('carta/') && podeAba('orcamentos')){
+        const idc = decodeURIComponent(hashRota.slice(6));
+        if ((STATE.orcamentos||[]).some(o => String(o.id) === idc)) navigate('carta', { id: idc });
       }
     }
   } catch(e){
@@ -3769,6 +3776,7 @@ async function formalAbrir(id){
   }
   formalCarregarUsuarios();
   formalPreparaPDF(orc);
+  snoFormalPrefill(orc.id);   // Snorder × NF: bloco com as Snorders ativas e o procedimento de envio da NF
 }
 function formalHtml(orc){
   const F = STATE.formal;
@@ -5909,7 +5917,7 @@ function podeAba(r){
   if (r === 'anexo') return podeAba('validador') || usuarioPodeRelatorioNfRapida();
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
-  if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snorder'));
+  if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && ((a.abas||[]).includes('snorder') || (a.areas||[]).includes('Financeiro'))); // financeiro: só leitura (Snorder × NF)
   if (r === 'custos-job') return FEATURE_CUSTOS_JOB && !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
   if (!a) return true;
   if (a.ativo === false) return false;
@@ -10805,9 +10813,17 @@ async function carregarSnorder(){
       else throw r.error;
     } else { s.semTabela = false; s.lista = r.data || []; }
     s.erro = null;
+    if (!s.semTabela){   // Snorder × NF: NFs das Snorders carregadas (tolerante a tabela inexistente)
+      const nfs = await snoNfCarregar(sb.from('snorder_nfs').select('*').order('recebida_em').limit(10000));
+      snoNfGuardar(s.lista, nfs || []);
+    }
   } catch(e){ console.error(e); s.erro = e.message || String(e); }
   s.carregado = true;
   snoRepintar();
+  if (STATE.snoAbrirNumero){   // deep link #/snorder/SNO-AAAA-NNNN
+    const alvo = (s.lista||[]).find(x => x.numero === STATE.snoAbrirNumero); STATE.snoAbrirNumero = null;
+    if (alvo) abrirSnorderNfs(alvo.id);
+  }
 }
 function snoRepintar(){
   if (STATE.route !== 'snorder') return;
@@ -10868,9 +10884,11 @@ function snoCardLista(x){
     ${x.observacoes ? `<div class="text-xs text-ink-400 whitespace-pre-line">${escapeHtml(x.observacoes)}</div>` : ''}
     <div class="text-[11px] text-ink-500">criada por ${escapeHtml(x.criado_por_nome||'')} em ${snoDataHora(x.criado_em, x.pais)}</div>
     ${cancelada ? `<div class="text-[11px] text-red-400">Cancelada por ${escapeHtml(x.cancelado_por_nome||'')} em ${snoDataHora(x.cancelado_em, x.pais)} — ${escapeHtml(x.motivo_cancelamento||'')}</div>` : ''}
-    <div class="flex items-center gap-2 mt-auto pt-1">
+    ${snoCardNfLinha(x)}
+    <div class="flex items-center gap-2 mt-auto pt-1 flex-wrap">
       ${pendente ? (admin ? `<button class="btn btn-primary text-xs" onclick="aprovarEstouroSnorder('${x.id}')">Aprovar estouro</button>` : '') : `<button class="btn btn-ghost text-xs" onclick="snorderPDF('${x.id}')">📄 PDF</button>`}
-      ${cancelada ? '' : `<button class="btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">${pendente ? (admin ? 'Recusar' : 'Retirar pedido') : 'Cancelar Snorder'}</button>`}
+      ${snoCardNfBotoes(x)}
+      ${cancelada || !usuarioPodeEditarSnorder() ? '' : `<button class="btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">${pendente ? (admin ? 'Recusar' : 'Retirar pedido') : 'Cancelar Snorder'}</button>`}
     </div>
   </div>`;
 }
@@ -10908,7 +10926,7 @@ function renderSnorder(){
         <h1 class="font-display font-bold text-2xl">Snorder</h1>
         <div class="text-sm text-ink-400">Previsão de custos externos (Cachê, Produção, Mídia e Freela) por orçamento aprovado. Cada Snorder desconta do saldo da categoria. O PDF abre na janela de impressão do navegador: escolha “Salvar como PDF”.</div>
       </div>
-      <button class="btn btn-primary text-sm" ${s.semTabela?'disabled style="opacity:.5;cursor:not-allowed"':''} onclick="abrirSnorderNova()">+ Nova Snorder</button>
+      ${usuarioPodeEditarSnorder() ? `<button class="btn btn-primary text-sm" ${s.semTabela?'disabled style="opacity:.5;cursor:not-allowed"':''} onclick="abrirSnorderNova()">+ Nova Snorder</button>` : `<span class="text-xs text-ink-400">Modo leitura (financeiro)</span>`}
     </div>
     ${s.semTabela ? `<div class="rounded-xl p-4 border border-yellow-500/40 bg-yellow-500/10 text-sm"><b>Módulo ainda não ativado no banco.</b> Falta rodar a migração <span class="font-mono">migrations/2026-11-27_snorder.sql</span> no Supabase. Depois disso, é só recarregar a página.</div>` : ''}
     ${s.erro ? `<div class="rounded-xl p-4 border border-red-500/40 bg-red-500/10 text-sm">Não consegui carregar as Snorders: ${escapeHtml(s.erro)} <button class="underline ml-2" onclick="carregarSnorder()">tentar de novo</button></div>` : ''}
@@ -10950,6 +10968,7 @@ function abrirSnorderNova(){
       <div class="col-span-2"><label class="text-xs text-ink-400">Categoria *</label>
         <div id="sno-cats" class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-1">${snoTilesCats()}</div></div>
       <div class="col-span-2"><label class="text-xs text-ink-400">Fornecedor *</label><input id="sno-forn" class="input mt-1" maxlength="160" placeholder="Nome do fornecedor" oninput="snoRecalc()" autocomplete="off"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">CNPJ do fornecedor <span class="text-ink-500">(opcional — usado para conferir a NF)</span></label><input id="sno-cnpj" class="input mt-1" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00" autocomplete="off" oninput="this.value=snoCnpjFmt(this.value.replace(/\D/g,'').slice(0,14))"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Valor previsto *</label>
         <input id="sno-valor" type="text" inputmode="decimal" class="input input-brl mt-1 text-right tabular-nums font-bold" data-brl-decimals="2" value="0" oninput="snoRecalc()"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
@@ -11058,6 +11077,8 @@ async function salvarSnorder(modo){
   if (!cat || !i) return mostrar('Escolha a categoria.');
   if (!forn) return mostrar('Informe o fornecedor.');
   if (!(valor > 0)) return mostrar('Informe um valor maior que zero.');
+  const cnpjD = (document.getElementById('sno-cnpj')?.value || '').replace(/\D/g, '');
+  if (cnpjD && cnpjD.length !== 14) return mostrar('O CNPJ do fornecedor precisa ter 14 números (ou deixe em branco).');
   const estoura = snoCents(valor) > snoCents(i.saldo);
   if (modo && modo !== 'pedir' && modo !== 'direto') modo = null;
   if (estoura && !modo) return mostrar(`Valor acima do saldo disponível da categoria (${snoFmt(i.saldo, STATE.pais)}).`);
@@ -11071,6 +11092,11 @@ async function salvarSnorder(modo){
     if (r.error) throw r.error;
     const novo = Array.isArray(r.data) ? r.data[0] : r.data;
     if (!novo) throw new Error('O banco não devolveu a Snorder criada. Atualize a lista para conferir.');
+    const cnpjDig = (document.getElementById('sno-cnpj')?.value || '').replace(/\D/g, '');
+    if (cnpjDig.length === 14){   // CNPJ opcional: se falhar, a Snorder continua criada
+      try { const rc = await sb.rpc('snorder_definir_cnpj', { p_id: novo.id, p_cnpj: cnpjDig }); if (rc.error) throw rc.error; const nc = Array.isArray(rc.data) ? rc.data[0] : rc.data; if (nc) Object.assign(novo, nc); }
+      catch(ec){ console.warn(ec); alert('A Snorder foi criada, mas não consegui gravar o CNPJ (' + (ec?.message || ec) + '). Use o botão "CNPJ" no card.'); }
+    }
     if (novo.pais === STATE.pais) s.lista = [novo, ...s.lista.filter(x => x.id !== novo.id)];
     s.salvando = false;
     snoMostrarSucesso(novo);
@@ -11146,6 +11172,314 @@ async function confirmarCancelarSnorder(id){
   }
 }
 
+
+/* =============================================================
+   SNORDER × NF (pedido do Nick, Financeiro, 14/12/2026) — migrations/2026-12-14_snorder_nfs.sql
+   As NFs chegam pelo formulário "RECEBIMENTO NFs OFICIAL" (Apps Script) com o Nº da Snorder e são gravadas em
+   snorder_nfs por funções RPC protegidas por segredo. Aqui é SÓ LEITURA, com duas exceções conferidas no banco:
+   "Marcar como paga" (financeiro/admin) e o CNPJ do fornecedor da Snorder.
+   Conta (igual ao banco): previsto = valor da Snorder; faturado = NFs não reprovadas; pago = NFs pagas; saldo = previsto − faturado.
+   Quem vê (RLS): administradores e área Financeiro veem tudo; quem tem acesso a orçamentos vê as NFs dos jobs do seu país.
+============================================================= */
+const NF_FORM_URL = 'https://script.google.com/macros/s/AKfycbxebN-wnvrtw8Rgw-SlnpAQ21FcjxmTxSejmiiuSbR_l8uxjLZlomcFSEhPhojKediaVA/exec';
+const NF_EMAIL_FINANCEIRO = 'financeiro@redesnack.com.br';
+const SNO_NF_ALERTAS = { saldo_excedido:'Acima do saldo', cnpj_diferente:'CNPJ diferente da Snorder', fornecedor_diferente:'Fornecedor diferente da Snorder' };
+const SNO_NF_STATUS = {
+  'Aguardando NF': 'background:rgba(148,163,184,.15);color:#CBD5E1;border:1px solid rgba(148,163,184,.35)',
+  'NF recebida':   'background:rgba(234,179,8,.15);color:#FDE68A;border:1px solid rgba(234,179,8,.4)',
+  'Aprovada':      'background:rgba(34,197,94,.15);color:#86EFAC;border:1px solid rgba(34,197,94,.4)',
+  'Paga':          'background:rgba(46,107,255,.18);color:#93C5FD;border:1px solid rgba(46,107,255,.45)',
+  'Reprovada':     'background:rgba(239,68,68,.15);color:#FCA5A5;border:1px solid rgba(239,68,68,.4)'
+};
+STATE.snoNf = { snorders:{}, nfs:{}, semTabela:false };   // registro único (aba Snorder, job, Realizado)
+
+function usuarioFinanceiroOuAdmin(){ const a = STATE.acesso; return !!(a && a.ativo !== false && (a.admin || (a.areas||[]).includes('Financeiro'))); }
+function usuarioPodeEditarSnorder(){ const a = STATE.acesso; return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snorder')); }
+function snoCnpjFmt(v){ const d = String(v||'').replace(/\D/g,''); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : d; }
+function snoPillNf(st){ return '<span class="pill" style="' + (SNO_NF_STATUS[st] || SNO_NF_STATUS['Aguardando NF']) + '">' + escapeHtml(st) + '</span>'; }
+function snoNfGuardar(snorders, nfs){
+  const R = STATE.snoNf;
+  (snorders||[]).forEach(s => { R.snorders[s.id] = s; });
+  (nfs||[]).forEach(n => { R.nfs[n.id] = n; });
+}
+// Resumo de UMA Snorder a partir do registro: somas, parcelas numeradas e alertas.
+function snoNfResumo(sno){
+  const nfs = Object.values(STATE.snoNf.nfs).filter(n => n.snorder_id === sno.id)
+    .sort((a,b) => String(a.recebida_em).localeCompare(String(b.recebida_em)) || String(a.id).localeCompare(String(b.id)));
+  const validas = nfs.filter(n => n.status !== 'Reprovada');
+  const reprovadas = nfs.filter(n => n.status === 'Reprovada');
+  const previsto = snoR2(sno.valor);
+  const faturado = snoR2(validas.reduce((a,n) => a + Number(n.valor||0), 0));
+  const pago = snoR2(validas.filter(n => n.status === 'Paga').reduce((a,n) => a + Number(n.valor||0), 0));
+  const saldo = snoR2(previsto - faturado);
+  const alertas = validas.reduce((a,n) => a + ((n.alertas||[]).length ? 1 : 0), 0);
+  return { nfs, parcelas: validas.map((n,i) => ({ num:i+1, nf:n })), reprovadas, previsto, faturado, pago, saldo, alertas,
+           aguardando: sno.status === 'Ativa' && snoCents(saldo) > 0 };
+}
+async function snoNfCarregar(query){
+  try {
+    const r = await query;
+    if (r.error){ if (snoSemModulo(r.error)){ STATE.snoNf.semTabela = true; return []; } throw r.error; }
+    STATE.snoNf.semTabela = false;
+    return r.data || [];
+  } catch(e){ console.warn('snorder_nfs:', e?.message || e); return null; }
+}
+
+// ---------- Aba Snorder: linha compacta no card ----------
+function snoCardNfLinha(x){
+  if (STATE.snoNf.semTabela || x.status === 'Pendente') return '';
+  const r = snoNfResumo(x);
+  return '<div class="rounded-lg px-3 py-2 bg-white/5 text-[11px] text-ink-300 flex flex-wrap gap-x-3 gap-y-1 items-center">' +
+    '<span>Faturado <b class="tabular-nums text-white">' + snoFmt(r.faturado, x.pais) + '</b> de ' + snoFmt(r.previsto, x.pais) + '</span>' +
+    '<span>Pago <b class="tabular-nums">' + snoFmt(r.pago, x.pais) + '</b></span>' +
+    '<span>Saldo <b class="tabular-nums ' + (r.saldo < 0 ? 'text-red-400' : '') + '">' + snoFmt(r.saldo, x.pais) + '</b></span>' +
+    (r.alertas ? '<span class="text-yellow-300">⚠ ' + r.alertas + ' alerta' + (r.alertas === 1 ? '' : 's') + '</span>' : '') +
+    (x.fornecedor_cnpj ? '<span class="text-ink-500">CNPJ ' + escapeHtml(snoCnpjFmt(x.fornecedor_cnpj)) + '</span>' : '') +
+  '</div>';
+}
+function snoCardNfBotoes(x){
+  if (x.status === 'Cancelada') return '';
+  const n = Object.values(STATE.snoNf.nfs).filter(f => f.snorder_id === x.id).length;
+  const podeCnpj = usuarioPodeEditarSnorder() || usuarioFinanceiroOuAdmin();
+  return (STATE.snoNf.semTabela || x.status === 'Pendente' ? '' : '<button class="btn btn-ghost text-xs" onclick="abrirSnorderNfs(\'' + x.id + '\')">🧾 NFs (' + n + ')</button>') +
+    (x.status === 'Ativa' ? '<button class="btn btn-ghost text-xs" onclick="abrirSnorderInstrucoes(\'' + x.id + '\')" title="Texto pronto para mandar ao fornecedor">✉️ Instruções NF</button>' : '') +
+    (podeCnpj ? '<button class="btn-ghost text-xs text-ink-400" onclick="snorderDefinirCnpj(\'' + x.id + '\')" title="CNPJ do fornecedor: usado para conferir a NF">CNPJ</button>' : '');
+}
+
+// ---------- Painel de NFs da Snorder (modal) ----------
+function abrirSnorderNfs(id){
+  const x = STATE.snoNf.snorders[id] || (STATE.snorder.lista||[]).find(y => y.id === id); if (!x) return;
+  STATE.snoNf.snorders[id] = x;
+  const old = document.getElementById('modal-sno-nf'); if (old) old.remove();
+  const div = document.createElement('div'); div.id = 'modal-sno-nf'; div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.tabIndex = -1;
+  div.addEventListener('click', () => div.remove());
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  div.innerHTML = '<div id="sno-nf-card" class="card w-full max-w-6xl max-h-[92vh] overflow-y-auto" onclick="event.stopPropagation()">' + snoNfPainelHtml(x) + '</div>';
+  document.body.appendChild(div);
+  setTimeout(() => div.focus(), 30);
+}
+function snoNfRepintarPainel(id){
+  const c = document.getElementById('sno-nf-card'); const x = STATE.snoNf.snorders[id];
+  if (c && x) c.innerHTML = snoNfPainelHtml(x);
+}
+function snoNfPainelHtml(x){
+  const c = SNO_CATS[x.categoria] || { nome:x.categoria, cor:'#888' };
+  const r = snoNfResumo(x); const fin = usuarioFinanceiroOuAdmin();
+  const kpi = (rot, v, cls) => '<div class="card p-3"><div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold">' + rot + '</div><div class="font-display font-bold text-xl tabular-nums mt-1 ' + (cls||'') + '">' + snoFmt(v, x.pais) + '</div></div>';
+  const linhaNf = (rot, n) => {
+    const alerts = (n.alertas||[]).map(a => '<span class="pill pill-yellow">' + escapeHtml(SNO_NF_ALERTAS[a] || a) + '</span>').join(' ');
+    const link = /^https:\/\//.test(String(n.arquivo_url||'')) ? '<a class="underline text-ink-300" href="' + escapeHtml(n.arquivo_url) + '" target="_blank" rel="noopener">Ver NF</a>' : '';
+    const pagar = fin && (n.status === 'NF recebida' || n.status === 'Aprovada') ? '<button class="btn btn-ghost text-[11px] py-1" onclick="snoNfMarcarPaga(\'' + n.id + '\')">Marcar como paga</button>' : '';
+    return '<tr class="border-t border-white/5 ' + (n.status === 'Reprovada' ? 'opacity-60' : '') + '">' +
+      '<td class="p-2 whitespace-nowrap font-semibold">' + rot + '</td>' +
+      '<td class="p-2">' + escapeHtml(n.numero_nf || '—') + (n.razao_social ? '<div class="text-[10px] text-ink-500">' + escapeHtml(n.razao_social) + (n.cnpj ? ' · ' + escapeHtml(snoCnpjFmt(n.cnpj)) : '') + '</div>' : '') + '</td>' +
+      '<td class="p-2 text-right tabular-nums font-semibold">' + snoFmt(n.valor, x.pais) + '</td>' +
+      '<td class="p-2 whitespace-nowrap text-ink-400">' + (n.data_emissao ? fmtData(n.data_emissao) : '—') + '</td>' +
+      '<td class="p-2 whitespace-nowrap text-ink-400">' + (n.data_vencimento ? fmtData(n.data_vencimento) : '—') + '</td>' +
+      '<td class="p-2 whitespace-nowrap">' + snoPillNf(n.status) + (n.status === 'Paga' && n.pago_em ? '<div class="text-[10px] text-ink-500 mt-0.5">em ' + fmtData(n.pago_em) + '</div>' : '') + '</td>' +
+      '<td class="p-2">' + (alerts || '<span class="text-ink-600">—</span>') + '</td>' +
+      '<td class="p-2 whitespace-nowrap text-[11px] text-ink-500">recebida ' + escapeHtml(snoDataHora(n.recebida_em, x.pais)) + '</td>' +
+      '<td class="p-2 whitespace-nowrap text-right">' + link + ' ' + pagar + '</td></tr>';
+  };
+  const linhas = r.parcelas.map(p => linhaNf('Parcela ' + p.num, p.nf)).join('') +
+    (r.aguardando ? '<tr class="border-t border-white/5"><td class="p-2 font-semibold whitespace-nowrap">Parcela ' + (r.parcelas.length + 1) + '</td><td class="p-2 text-ink-400" colspan="4">Falta faturar <b class="tabular-nums text-white">' + snoFmt(r.saldo, x.pais) + '</b></td><td class="p-2">' + snoPillNf('Aguardando NF') + '</td><td class="p-2" colspan="3"></td></tr>' : '') +
+    r.reprovadas.map(n => linhaNf('—', n)).join('');
+  const podeCarta = podeAba('orcamentos') && (STATE.orcamentos||[]).some(o => String(o.id) === String(x.orcamento_id));
+  return '<div class="p-6 border-b border-ink-800 flex items-start justify-between gap-3">' +
+      '<div><div class="flex items-center gap-2 flex-wrap"><span class="font-mono font-bold tracking-wide">' + escapeHtml(x.numero) + '</span>' +
+        '<span class="pill" style="background:' + c.cor + '22;color:' + c.cor + ';border:1px solid ' + c.cor + '55">' + escapeHtml(c.nome) + '</span>' +
+        '<span class="pill ' + (x.status === 'Cancelada' ? 'pill-red' : x.status === 'Pendente' ? 'pill-yellow' : 'pill-green') + '">' + escapeHtml(x.status === 'Pendente' ? 'Aguardando aprovação' : x.status) + '</span></div>' +
+        '<div class="font-display font-bold text-lg mt-1">' + escapeHtml(x.fornecedor) + (x.fornecedor_cnpj ? ' <span class="text-xs text-ink-400 font-normal">CNPJ ' + escapeHtml(snoCnpjFmt(x.fornecedor_cnpj)) + '</span>' : '') + '</div>' +
+        '<div class="text-xs text-ink-400">' + escapeHtml(x.cliente||'') + (x.projeto ? ' · ' + escapeHtml(x.projeto) : '') + ' <span class="text-ink-500">(orç. ' + escapeHtml(x.orcamento_id) + ')</span></div></div>' +
+      '<div class="flex items-center gap-2">' + (podeCarta ? '<button class="btn btn-ghost text-xs" onclick="document.getElementById(\'modal-sno-nf\')?.remove(); navigate(\'carta\',{id:\'' + escapeHtml(String(x.orcamento_id)).replace(/'/g, '') + '\'})">Carta orçamento (SOW)</button>' : '') +
+      '<button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById(\'modal-sno-nf\').remove()" aria-label="Fechar">×</button></div></div>' +
+    '<div class="p-6 space-y-4">' +
+      (STATE.snoNf.semTabela ? '<div class="rounded-xl p-3 border border-yellow-500/40 bg-yellow-500/10 text-sm">O registro de NFs ainda não foi ativado no banco.</div>' : '') +
+      '<div class="grid grid-cols-2 md:grid-cols-4 gap-3">' + kpi('Previsto', r.previsto) + kpi('Faturado', r.faturado) + kpi('Pago', r.pago, 'text-blue-300') + kpi('Saldo a faturar', r.saldo, r.saldo < 0 ? 'text-red-400' : 'text-green-400') + '</div>' +
+      '<div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-500 text-left"><th class="p-2">Parcela</th><th class="p-2">NF</th><th class="p-2 text-right">Valor</th><th class="p-2">Emissão</th><th class="p-2">Vencimento</th><th class="p-2">Status</th><th class="p-2">Alertas</th><th class="p-2"></th><th class="p-2"></th></tr></thead><tbody>' +
+        (linhas || '<tr><td class="p-4 text-center text-ink-400" colspan="9">Nenhuma NF recebida ainda.</td></tr>') + '</tbody></table></div>' +
+      '<div class="text-[11px] text-ink-500">As NFs chegam pelo formulário oficial de envio de NFs com o Nº da Snorder. Aprovada/Reprovada vêm dos links do e-mail de aprovação; Paga vem da coluna "Pago em" da planilha do financeiro' + (fin ? ' ou do botão "Marcar como paga"' : '') + '. Uma Snorder por contratação: as parcelas são as NFs, controladas pelo saldo.</div>' +
+    '</div>';
+}
+async function snoNfMarcarPaga(nfId){
+  const n = STATE.snoNf.nfs[nfId]; if (!n) return;
+  if (!usuarioFinanceiroOuAdmin()){ alert('Só o financeiro ou administradores marcam NF como paga.'); return; }
+  const hoje = new Date(); const pad = v => String(v).padStart(2,'0');
+  const padrao = pad(hoje.getDate()) + '/' + pad(hoje.getMonth()+1) + '/' + hoje.getFullYear();
+  const txt = prompt('Marcar a NF ' + (n.numero_nf || '') + ' (' + snoFmt(n.valor, 'BR') + ') como PAGA.\nData do pagamento (dd/mm/aaaa):', padrao);
+  if (txt === null) return;
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt.trim());
+  if (!m){ alert('Data inválida. Use dd/mm/aaaa.'); return; }
+  try {
+    const r = await sb.rpc('snorder_nf_marcar_paga', { p_id: nfId, p_pago_em: m[3] + '-' + m[2] + '-' + m[1] });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo) STATE.snoNf.nfs[novo.id] = novo;
+    snoNfRepintarPainel(n.snorder_id);
+    snoRepintar(); snoJobRepintar(); snoRealizadoRepintar();
+  } catch(e){ console.error(e); alert(/not_authorized/.test(String(e?.message||'')) ? 'Seu usuário não pode marcar NF como paga.' : (/nf_nao_encontrada/.test(String(e?.message||'')) ? 'NF não encontrada (ou reprovada).' : (e.message || String(e)))); }
+}
+async function snorderDefinirCnpj(id){
+  const x = STATE.snoNf.snorders[id] || (STATE.snorder.lista||[]).find(y => y.id === id); if (!x) return;
+  const txt = prompt('CNPJ do fornecedor da ' + x.numero + ' (' + x.fornecedor + ').\nSó números (14 dígitos). Deixe em branco para apagar.\nQuando preenchido, o CNPJ de cada NF desta Snorder é conferido (diferente = alerta para o financeiro).', snoCnpjFmt(x.fornecedor_cnpj || ''));
+  if (txt === null) return;
+  const d = txt.replace(/\D/g, '');
+  if (d && d.length !== 14){ alert('O CNPJ precisa ter 14 números.'); return; }
+  try {
+    const r = await sb.rpc('snorder_definir_cnpj', { p_id: id, p_cnpj: d || null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo){ STATE.snoNf.snorders[novo.id] = novo; STATE.snorder.lista = (STATE.snorder.lista||[]).map(y => y.id === novo.id ? novo : y); }
+    snoRepintar(); snoJobRepintar();
+  } catch(e){ console.error(e); alert(/cnpj_invalido/.test(String(e?.message||'')) ? 'CNPJ inválido.' : (/not_authorized/.test(String(e?.message||'')) ? 'Seu usuário não pode alterar o CNPJ da Snorder.' : snoMsgErro(e))); }
+}
+
+// ---------- Instruções de envio de NF para o fornecedor ----------
+function snoTextoInstrucoes(x){
+  return 'Olá!\n\nPara receber o pagamento desta contratação, envie a Nota Fiscal assim:\n\n' +
+    'Snorder: ' + x.numero + '\n' +
+    'Cliente / projeto: ' + (x.cliente || '') + (x.projeto ? ' / ' + x.projeto : '') + ' (JOB ' + x.orcamento_id + ')\n' +
+    'Valor contratado: ' + snoFmt(x.valor, x.pais) + '\n\n' +
+    '1) Emita a NF com o valor combinado.\n' +
+    '2) Envie pelo formulário oficial: ' + NF_FORM_URL + '\n' +
+    '3) No campo "Nº da Snorder", informe ' + x.numero + '.\n' +
+    '4) Se a contratação for paga em parcelas, envie uma NF por parcela, sempre com o mesmo Nº de Snorder.\n' +
+    '5) Dúvidas: ' + NF_EMAIL_FINANCEIRO + '\n\nObrigado!';
+}
+function abrirSnorderInstrucoes(id){
+  const x = STATE.snoNf.snorders[id] || (STATE.snorder.lista||[]).find(y => y.id === id); if (!x) return;
+  const old = document.getElementById('modal-sno-inst'); if (old) old.remove();
+  const texto = snoTextoInstrucoes(x);
+  const assunto = 'Snorder ' + x.numero + ' — como enviar a NF';
+  const mailto = 'mailto:?cc=' + encodeURIComponent(NF_EMAIL_FINANCEIRO) + '&subject=' + encodeURIComponent(assunto) + '&body=' + encodeURIComponent(texto);
+  const div = document.createElement('div'); div.id = 'modal-sno-inst'; div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.addEventListener('click', () => div.remove());
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  div.innerHTML = '<div class="card w-full max-w-xl" onclick="event.stopPropagation()">' +
+    '<div class="p-6 border-b border-ink-800 flex items-start justify-between gap-3"><div><h3 class="font-bold text-lg">Instruções de NF · ' + escapeHtml(x.numero) + '</h3><div class="text-xs text-ink-400 mt-0.5">Texto pronto para mandar ao fornecedor (com o financeiro em cópia). Nada é enviado pela plataforma.</div></div>' +
+    '<button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById(\'modal-sno-inst\').remove()">×</button></div>' +
+    '<div class="p-6"><textarea id="sno-inst-txt" class="input text-xs" rows="14" readonly>' + escapeHtml(texto) + '</textarea></div>' +
+    '<div class="p-6 border-t border-ink-800 flex items-center justify-end gap-3">' +
+    '<a class="btn btn-ghost text-sm" href="' + escapeHtml(mailto) + '">Abrir no e-mail</a>' +
+    '<button class="btn btn-primary text-sm" onclick="snoCopiarInstrucoes(this)">Copiar texto</button></div></div>';
+  document.body.appendChild(div);
+}
+async function snoCopiarInstrucoes(btn){
+  const t = document.getElementById('sno-inst-txt'); if (!t) return;
+  try { await navigator.clipboard.writeText(t.value); } catch(e){ t.select(); document.execCommand('copy'); }
+  btn.textContent = 'Copiado ✓'; setTimeout(() => { btn.textContent = 'Copiar texto'; }, 1600);
+}
+function snoPdfComoEnviarNF(x){
+  return '<div class="nfbox"><b>Como enviar a Nota Fiscal</b><br>' +
+    '1) Emita a NF com o valor combinado. 2) Envie pelo formulário oficial: <span class="url">' + escapeHtml(NF_FORM_URL) + '</span>. ' +
+    '3) No campo “Nº da Snorder”, informe <b>' + escapeHtml(x.numero) + '</b>. 4) Pagamento em parcelas: uma NF por parcela, sempre com o mesmo nº. ' +
+    'Dúvidas: ' + escapeHtml(NF_EMAIL_FINANCEIRO) + '</div>';
+}
+
+// ---------- Formalização: bloco "Snorders e envio de NF" na mensagem ----------
+async function snoFormalPrefill(orcId){
+  try {
+    const r = await sb.from('snorders').select('numero,fornecedor,categoria,valor,status,pais').eq('orcamento_id', orcId).eq('status', 'Ativa').order('numero');
+    if (r.error || !(r.data||[]).length) return;
+    const F = STATE.formal; const ta = document.getElementById('fm-corpo');
+    if (!F || F.orcId !== orcId || !ta || ta.value.trim() !== '') return;   // a pessoa já começou a escrever: não mexe
+    const linhas = r.data.map(s => '• ' + s.numero + ' · ' + s.fornecedor + ' · ' + ((SNO_CATS[s.categoria]||{}).nome || s.categoria) + ' · ' + snoFmt(s.valor, s.pais)).join('\n');
+    ta.value = '\n\n— Snorders e envio de NF —\n' + linhas + '\n\nPara receber, o fornecedor envia a NF pelo formulário oficial: ' + NF_FORM_URL +
+      '\nNo campo "Nº da Snorder", informar o número acima. Pagamento em parcelas: uma NF por parcela, sempre com o mesmo nº. Dúvidas: ' + NF_EMAIL_FINANCEIRO;
+    F.corpo = ta.value;
+  } catch(e){ console.warn('formalização/snorders:', e?.message || e); }
+}
+
+// ---------- Página do orçamento: "Snorders e NFs deste job" ----------
+STATE.snoJob = null;
+async function snoJobMontar(orcId){
+  STATE.snoJob = null;
+  if (!orcId) return;
+  const view = document.getElementById('view'); if (!view) return;
+  let box = document.getElementById('sno-job-box');
+  if (!box){ box = document.createElement('div'); box.id = 'sno-job-box'; box.className = 'mt-6'; view.appendChild(box); }
+  box.innerHTML = '';
+  try {
+    const r = await sb.from('snorders').select('*').eq('orcamento_id', orcId).order('criado_em');
+    if (r.error || !(r.data||[]).length) return;
+    const nfs = await snoNfCarregar(sb.from('snorder_nfs').select('*').eq('orcamento_id', orcId));
+    snoNfGuardar(r.data, nfs || []);
+    STATE.snoJob = { orcId, ids: r.data.map(s => s.id), nfsOk: nfs !== null && !STATE.snoNf.semTabela };
+    snoJobRepintar();
+  } catch(e){ console.warn('snorders do job:', e?.message || e); }
+}
+function snoJobRepintar(){
+  const J = STATE.snoJob; const box = document.getElementById('sno-job-box');
+  if (!J || !box || STATE.route !== 'detalhe' || String(STATE.ctx?.id) !== String(J.orcId)) return;
+  const lista = J.ids.map(id => STATE.snoNf.snorders[id]).filter(Boolean);
+  const pais = (lista[0] || {}).pais || STATE.pais;
+  let tP = 0, tF = 0, tPg = 0, tS = 0, tN = 0;
+  const linhas = lista.map(x => {
+    const c = SNO_CATS[x.categoria] || { nome:x.categoria, cor:'#888' };
+    const r = snoNfResumo(x); const conta = x.status === 'Ativa';
+    if (conta){ tP += r.previsto; tF += r.faturado; tPg += r.pago; tS += r.saldo; tN += r.parcelas.length; }
+    return '<tr class="border-t border-white/5 hover:bg-white/5 cursor-pointer ' + (conta ? '' : 'opacity-60') + '" onclick="abrirSnorderNfs(\'' + x.id + '\')">' +
+      '<td class="p-2 font-mono font-semibold whitespace-nowrap">' + escapeHtml(x.numero) + '</td>' +
+      '<td class="p-2">' + escapeHtml(x.fornecedor) + '</td>' +
+      '<td class="p-2"><span class="pill" style="background:' + c.cor + '22;color:' + c.cor + ';border:1px solid ' + c.cor + '55">' + escapeHtml(c.nome) + '</span></td>' +
+      '<td class="p-2 whitespace-nowrap">' + escapeHtml(x.status === 'Pendente' ? 'Aguardando aprovação' : x.status) + '</td>' +
+      '<td class="p-2 text-right tabular-nums">' + snoFmt(r.previsto, x.pais) + '</td>' +
+      (J.nfsOk ? '<td class="p-2 text-right tabular-nums">' + snoFmt(r.faturado, x.pais) + '</td><td class="p-2 text-right tabular-nums">' + snoFmt(r.pago, x.pais) + '</td>' +
+        '<td class="p-2 text-right tabular-nums ' + (r.saldo < 0 ? 'text-red-400' : '') + '">' + snoFmt(r.saldo, x.pais) + '</td>' +
+        '<td class="p-2 text-center">' + r.parcelas.length + '</td><td class="p-2">' + (r.alertas ? '<span class="text-yellow-300">⚠ ' + r.alertas + '</span>' : '') + '</td>' : '') + '</tr>';
+  }).join('');
+  box.innerHTML = '<div class="card p-5"><div class="flex items-center justify-between gap-3 flex-wrap mb-3"><div><div class="font-display font-bold text-lg">Snorders e NFs deste job</div>' +
+    '<div class="text-xs text-ink-400">Previsto × Faturado × Pago por Snorder (só leitura). Clique numa linha para ver as parcelas. Totais só com Snorders ativas.</div></div></div>' +
+    '<div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-500 text-left"><th class="p-2">Snorder</th><th class="p-2">Fornecedor</th><th class="p-2">Categoria</th><th class="p-2">Status</th><th class="p-2 text-right">Previsto</th>' +
+    (J.nfsOk ? '<th class="p-2 text-right">Faturado</th><th class="p-2 text-right">Pago</th><th class="p-2 text-right">Saldo</th><th class="p-2 text-center">NFs</th><th class="p-2">Alertas</th>' : '') + '</tr></thead><tbody>' + linhas + '</tbody>' +
+    '<tfoot><tr class="border-t-2 border-white/20 font-bold"><td class="p-2" colspan="4">Total do job</td><td class="p-2 text-right tabular-nums">' + snoFmt(tP, pais) + '</td>' +
+    (J.nfsOk ? '<td class="p-2 text-right tabular-nums">' + snoFmt(tF, pais) + '</td><td class="p-2 text-right tabular-nums">' + snoFmt(tPg, pais) + '</td><td class="p-2 text-right tabular-nums ' + (tS < 0 ? 'text-red-400' : '') + '">' + snoFmt(tS, pais) + '</td><td class="p-2 text-center">' + tN + '</td><td></td>' : '') +
+    '</tr></tfoot></table></div></div>';
+}
+
+// ---------- Realizado × Orçado: bloco "Snorders × NFs por job" (só financeiro/admin; não mexe nos totais da planilha) ----------
+STATE.snoRz = null;
+async function snoRealizadoMontar(){
+  STATE.snoRz = null;
+  if (!usuarioFinanceiroOuAdmin()) return;
+  const view = document.getElementById('view'); if (!view) return;
+  let box = document.getElementById('sno-rz-box');
+  if (!box){ box = document.createElement('div'); box.id = 'sno-rz-box'; box.className = 'mt-6'; view.appendChild(box); }
+  try {
+    const r = await sb.from('snorders').select('*').eq('pais', STATE.pais).eq('status', 'Ativa').limit(2000);
+    if (r.error) return;
+    const ids = (r.data||[]).map(s => s.id);
+    const nfs = ids.length ? await snoNfCarregar(sb.from('snorder_nfs').select('*').limit(10000)) : [];
+    snoNfGuardar(r.data, nfs || []);
+    STATE.snoRz = { pais: STATE.pais, ids, nfsOk: nfs !== null && !STATE.snoNf.semTabela };
+    snoRealizadoRepintar();
+  } catch(e){ console.warn('realizado/snorders:', e?.message || e); }
+}
+function snoRealizadoRepintar(){
+  const Z = STATE.snoRz; const box = document.getElementById('sno-rz-box');
+  if (!Z || !box || STATE.route !== 'realizado') return;
+  const porJob = {};
+  Z.ids.map(id => STATE.snoNf.snorders[id]).filter(s => s && s.status === 'Ativa').forEach(s => {
+    const r = snoNfResumo(s); const j = porJob[s.orcamento_id] || (porJob[s.orcamento_id] = { id:s.orcamento_id, cliente:s.cliente, projeto:s.projeto, previsto:0, faturado:0, pago:0, saldo:0, n:0 });
+    j.previsto += r.previsto; j.faturado += r.faturado; j.pago += r.pago; j.saldo += r.saldo; j.n++;
+  });
+  const orcs = Object.fromEntries((STATE.orcamentos||[]).map(o => [String(o.id), o]));
+  const jobs = Object.values(porJob).sort((a,b) => String(b.id).localeCompare(String(a.id), 'pt-BR', { numeric:true }));
+  const tot = jobs.reduce((t,j) => { const o = orcs[String(j.id)]; t.orc += o ? calcularOrcadoDoOrc(o).total : 0; t.previsto += j.previsto; t.faturado += j.faturado; t.pago += j.pago; t.saldo += j.saldo; return t; }, { orc:0, previsto:0, faturado:0, pago:0, saldo:0 });
+  const f = v => snoFmt(v, Z.pais);
+  box.innerHTML = '<div class="card p-5"><div class="font-display font-bold text-lg">Snorders × NFs por job <span class="text-xs text-ink-400 font-normal">(todas as datas · só financeiro e administradores)</span></div>' +
+    '<div class="text-xs text-ink-400 mb-3">Previsto nas Snorders ativas, faturado pelas NFs recebidas com Nº da Snorder e pago. Não entra nos totais acima (que vêm da planilha importada), para não duplicar.</div>' +
+    (jobs.length ? '<div class="overflow-x-auto"><table class="w-full text-sm"><thead class="bg-white/5"><tr class="text-[10px] uppercase tracking-widest text-ink-400 text-left"><th class="p-3">JOB</th><th class="p-3">Cliente · Projeto</th><th class="p-3 text-right">Orçado</th><th class="p-3 text-right">Previsto Snorders</th>' +
+      (Z.nfsOk ? '<th class="p-3 text-right">Faturado (NFs)</th><th class="p-3 text-right">Pago</th><th class="p-3 text-right">Saldo a faturar</th>' : '') + '</tr></thead><tbody>' +
+      jobs.map(j => { const o = orcs[String(j.id)]; return '<tr class="border-t border-white/5"><td class="p-3 font-display font-bold text-laranja">' + escapeHtml(j.id) + '</td><td class="p-3 text-xs">' + escapeHtml(j.cliente||'') + (j.projeto ? ' · ' + escapeHtml(j.projeto) : '') + ' <span class="text-ink-500">(' + j.n + ' Snorder' + (j.n === 1 ? '' : 's') + ')</span></td>' +
+        '<td class="p-3 text-right text-ink-300">' + (o ? f(calcularOrcadoDoOrc(o).total) : '—') + '</td><td class="p-3 text-right">' + f(j.previsto) + '</td>' +
+        (Z.nfsOk ? '<td class="p-3 text-right">' + f(j.faturado) + '</td><td class="p-3 text-right">' + f(j.pago) + '</td><td class="p-3 text-right ' + (j.saldo < 0 ? 'text-red-400' : '') + '">' + f(j.saldo) + '</td>' : '') + '</tr>'; }).join('') +
+      '</tbody><tfoot><tr class="border-t-2 border-white/20 bg-white/5 font-bold"><td class="p-3" colspan="2">Total</td><td class="p-3 text-right">' + f(tot.orc) + '</td><td class="p-3 text-right">' + f(tot.previsto) + '</td>' +
+      (Z.nfsOk ? '<td class="p-3 text-right">' + f(tot.faturado) + '</td><td class="p-3 text-right">' + f(tot.pago) + '</td><td class="p-3 text-right">' + f(tot.saldo) + '</td>' : '') + '</tr></tfoot></table></div>'
+      : '<div class="text-sm text-ink-400 p-4">Nenhuma Snorder ativa neste país.</div>') + '</div>';
+}
+
 // ---------- PDF ----------
 // O app não tem biblioteca de PDF (a SOW também usa a impressão do navegador). Monta uma página A4
 // própria num iframe oculto, espera a fonte da assinatura carregar e abre a impressão ("Salvar como PDF").
@@ -11182,6 +11516,8 @@ td.obs{font-weight:400;white-space:pre-line}
 .ass .quem{font-size:10pt;font-weight:700;margin-top:1.6mm}
 .ass .quando{font-size:9pt;color:#555;margin-top:.6mm}
 .rodape{margin-top:9mm;padding-top:3mm;border-top:.25mm solid #ddd;font-size:7.5pt;color:#888;display:flex;justify-content:space-between}
+.nfbox{margin-top:6mm;padding:3mm 4mm;border:.3mm solid #4F12E0;border-radius:2mm;font-size:8.5pt;line-height:1.45;color:#222}
+.nfbox .url{word-break:break-all;color:#4F12E0}
 </style></head><body><div class="pag">
   <div class="topo"><div>${SNO_LOGO_SVG}</div><div><div class="rot">Snorder nº</div><div class="num">${escapeHtml(x.numero)}</div></div></div>
   <h1>Previsão de custo externo</h1>
@@ -11193,6 +11529,7 @@ td.obs{font-weight:400;white-space:pre-line}
     ${linha('Valor previsto', escapeHtml(snoFmt(x.valor, x.pais)), 'valor')}
     ${x.observacoes ? linha('Observações', escapeHtml(x.observacoes), 'obs') : ''}
   </table>
+  ${!cancelada && x.status === 'Ativa' ? snoPdfComoEnviarNF(x) : ''}
   ${cancelada ? `<div class="canc"><div class="sel">CANCELADA</div><b>Snorder cancelada</b><br>${escapeHtml(snoDataHora(x.cancelado_em, x.pais))} (horário de ${tz}) por ${escapeHtml(x.cancelado_por_nome||'')}.<br>Motivo: ${escapeHtml(x.motivo_cancelamento||'—')}</div>` : ''}
   <div class="ass">
     <div class="rotulo">Emitida por</div>
