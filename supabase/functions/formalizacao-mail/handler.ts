@@ -4,8 +4,13 @@
 // limites (nº de destinatários, tamanho/tipo do anexo, envios por hora) → envia (ou dry-run) → registra.
 // Exceção ÚNICA à lista de usuários cadastrados: o fluxo "fornecedor" (body.fornecedor), usado só pela Formalização de uma Snorder.
 // Ele libera UM e-mail externo (o do fornecedor) e só se: o usuário tem acesso a Snorder/Financeiro/admin, confirmou o destinatário
-// (confirmado === true, enviado pelo clique de confirmação no app), a Snorder está Ativa e é do orçamento informado, e o texto não cita
-// outras Snorders. Todo o resto continua só para usuários ativos do cadastro. O envio externo fica registrado (externos, snorder_numero).
+// (confirmado === true, enviado pelo clique de confirmação no app) e a Snorder está Ativa e é do orçamento informado.
+// Nesse fluxo o fornecedor recebe SÓ a formalização da própria Snorder: assunto, mensagem e anexo enviados pelo navegador são IGNORADOS,
+// e o servidor monta o assunto, o texto e o PDF (fornecedor_pdf.ts) a partir dos dados da Snorder no banco. Assim a SOW, o valor aprovado,
+// o preço do cliente, o saldo, a margem e outras Snorders nunca chegam ao fornecedor. Todo o resto continua só para usuários ativos do cadastro.
+// O envio externo fica registrado (externos, snorder_numero).
+
+import { assuntoFornecedor, base64De, gerarPdfFornecedor, nomeArquivoFornecedor, textoFornecedor, type SnorderFornecedor } from "./fornecedor_pdf.ts";
 
 export const MAX_DESTINATARIOS = 20;
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB de PDF (decodificado)
@@ -44,8 +49,8 @@ export interface Deps {
   emailDoToken(authorization: string): Promise<string | null>;
   listarUsuarios(): Promise<Usuario[]>;
   orcamentoExiste(id: string): Promise<boolean>;
-  /** Snorder com esse número, status Ativa e do orçamento informado */
-  snorderAtiva(orcamentoId: string, numero: string): Promise<boolean>;
+  /** Snorder com esse número, status Ativa e do orçamento informado (dados para montar a formalização do fornecedor); null se não houver */
+  snorderAtiva(orcamentoId: string, numero: string): Promise<SnorderFornecedor | null>;
   enviosRecentes(email: string, desdeIso: string): Promise<number>;
   enviar(m: Mensagem): Promise<void>;
   registrar(r: Registro): Promise<void>;
@@ -64,7 +69,7 @@ export function nomeArquivoSeguro(n: unknown): string {
 
 /** Frase fixa do rodapé (HTML e texto): "Enviado por <nome> <<email>> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Não responda esse email." */
 export function fraseEnvio(nome: string, email: string, externo = false): string {
-  if (externo) return `Enviado por ${limpaLinha(nome)} <${limpaLinha(email)}> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Dúvidas: ${NF_EMAIL_FINANCEIRO}.`;
+  if (externo) return `Enviado por ${limpaLinha(nome)} <${limpaLinha(email)}> pela plataforma Snack Orçamentos, com a formalização da sua Snorder em anexo (PDF). Dúvidas: ${NF_EMAIL_FINANCEIRO}.`;
   return `Enviado por ${limpaLinha(nome)} <${limpaLinha(email)}> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Não responda esse email.`;
 }
 export function textoEmail(texto: string, nome: string, email: string, externo = false): string {
@@ -132,31 +137,39 @@ export function criarHandler(deps: Deps) {
     if (para.length > MAX_DESTINATARIOS) return json({ error: "muitos_destinatarios", max: MAX_DESTINATARIOS }, 400);
 
     // 5) assunto, texto, orçamento
-    const assunto = limpaLinha(b.assunto).slice(0, MAX_ASSUNTO);
-    if (!assunto) return json({ error: "assunto_vazio" }, 400);
-    const texto = String(b.texto ?? "").replace(/\r\n/g, "\n").trim();
-    if (!texto) return json({ error: "mensagem_vazia" }, 400);
+    //    fluxo fornecedor: assunto e texto do navegador são ignorados; o servidor monta os dois com os dados da Snorder (abaixo)
+    let assunto = temForn ? "" : limpaLinha(b.assunto).slice(0, MAX_ASSUNTO);
+    if (!temForn && !assunto) return json({ error: "assunto_vazio" }, 400);
+    let texto = temForn ? "" : String(b.texto ?? "").replace(/\r\n/g, "\n").trim();
+    if (!temForn && !texto) return json({ error: "mensagem_vazia" }, 400);
     if (texto.length > MAX_TEXTO) return json({ error: "mensagem_grande", max: MAX_TEXTO }, 400);
     const orcId = b.orcamentoId == null || b.orcamentoId === "" ? null : String(b.orcamentoId).slice(0, 100);
     if (orcId && !(await deps.orcamentoExiste(orcId))) return json({ error: "orcamento_nao_encontrado" }, 404);
+    let snoDados: SnorderFornecedor | null = null;
     if (temForn) {
       if (!orcId) return json({ error: "orcamento_nao_encontrado" }, 404);
-      if (!(await deps.snorderAtiva(orcId, fornSnorder!))) return json({ error: "fornecedor_snorder_invalida" }, 400);
-      // o fornecedor só recebe a própria Snorder: nada de citar outra (valor/fornecedor de terceiros)
-      const citadas = new Set((`${assunto}\n${texto}`.match(SNORDER_EM_TEXTO_RE) ?? []).map((s) => s.toUpperCase()));
-      citadas.delete(fornSnorder!);
-      if (citadas.size) return json({ error: "texto_cita_outra_snorder", snorders: [...citadas] }, 400);
+      snoDados = await deps.snorderAtiva(orcId, fornSnorder!);
+      if (!snoDados || String(snoDados.status ?? "Ativa") !== "Ativa") return json({ error: "fornecedor_snorder_invalida" }, 400);
+      assunto = assuntoFornecedor(snoDados);
+      texto = textoFornecedor(snoDados);
     }
 
     // 6) anexo: base64 válido, PDF de verdade, tamanho máximo
-    const b64 = typeof b.pdfBase64 === "string" ? b.pdfBase64.replace(/\s+/g, "") : "";
+    //    fluxo fornecedor: o anexo do navegador (SOW) é IGNORADO; o PDF é gerado aqui, só com os dados da Snorder do fornecedor
+    let b64: string, bytes: number, anexoNome: string;
+    if (temForn) {
+      const pdf = gerarPdfFornecedor(snoDados!);
+      b64 = base64De(pdf); bytes = pdf.length; anexoNome = nomeArquivoFornecedor(snoDados!.numero);
+    } else {
+    b64 = typeof b.pdfBase64 === "string" ? b.pdfBase64.replace(/\s+/g, "") : "";
     if (!b64 || !B64_RE.test(b64) || b64.length % 4 !== 0) return json({ error: "anexo_invalido" }, 400);
-    const bytes = Math.floor(b64.length * 3 / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+    bytes = Math.floor(b64.length * 3 / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
     if (bytes > MAX_PDF_BYTES) return json({ error: "anexo_grande", max: MAX_PDF_BYTES }, 413);
     let cabecalho = "";
     try { cabecalho = atob(b64.slice(0, 16)); } catch { return json({ error: "anexo_invalido" }, 400); }
     if (!cabecalho.startsWith("%PDF-")) return json({ error: "anexo_nao_pdf" }, 400);
-    const anexoNome = nomeArquivoSeguro(b.arquivo);
+    anexoNome = nomeArquivoSeguro(b.arquivo);
+    }
 
     // 7) limite de envios por hora (conta o registro de envios)
     const desde = new Date(deps.agora().getTime() - 3600_000).toISOString();

@@ -3917,12 +3917,13 @@ function formalTecla(ev){
 }
 function formalValidar(){
   const F = STATE.formal;
-  if (F.pdf.status !== 'pronto') return 'Aguarde o PDF da SOW ficar pronto.';
   const forn = formalFornDados(F);
   if (forn.erro) return forn.erro;
+  if (!forn.ok && F.pdf.status !== 'pronto') return 'Aguarde o PDF da SOW ficar pronto.';
   if (!F.sel.length && !forn.ok) return 'Escolha pelo menos um destinatário.';
   if (F.sel.length + (forn.ok ? 1 : 0) > FORMAL_MAX_DEST) return 'Máximo de ' + FORMAL_MAX_DEST + ' destinatários por envio.';
   if (F.sel.length > FORMAL_MAX_DEST) return 'Máximo de ' + FORMAL_MAX_DEST + ' destinatários por envio.';
+  if (forn.ok) return '';   // envio ao fornecedor: assunto, mensagem e PDF são montados pelo servidor (só com os dados da Snorder dele)
   if (!String(F.assunto || '').trim()) return 'Preencha o assunto.';
   if (!String(F.corpo || '').trim()) return 'Escreva a mensagem do e-mail.';
   return '';
@@ -3944,14 +3945,21 @@ async function formalEnviar(){
   const forn = formalFornDados(F);
   if (forn.ok){
     const ok = confirm('Este e-mail vai sair da Snack para um endereço EXTERNO:\n\n' + forn.email + '  (fornecedor da ' + forn.snorder + ')\n\n' +
-      'Anexo: ' + F.pdf.nome + ' (PDF da SOW do orçamento).\n' + (F.sel.length ? 'Também vai para: ' + F.sel.map(formalRotulo).join(', ') + '.\n' : '') + '\nConfirmar o envio?');
+      'O fornecedor recebe SOMENTE a formalização da própria Snorder: um PDF gerado pelo servidor com os dados dele (fornecedor, Snorder, valor da contratação) e as instruções de NF.\n' +
+      'A SOW, o valor aprovado, o preço do cliente, o saldo, a margem e as outras Snorders NÃO são enviados. O assunto e a mensagem desta tela também não vão para ele.\n' +
+      (F.sel.length ? '\nAs pessoas da Snack marcadas (' + F.sel.map(formalRotulo).join(', ') + ') recebem esta mesma versão do fornecedor.\n' : '') + '\nConfirmar o envio?');
     if (!ok) return;
   }
   F.envio = { status: 'enviando', msg: '' }; formalRenderEnvio();
   try {
-    const pdfBase64 = await formalBlobParaBase64(F.pdf.blob);
-    const body = { orcamentoId: F.orcId, para: F.sel.slice(), assunto: String(F.assunto).trim(), texto: String(F.corpo).trim(), arquivo: F.pdf.nome, pdfBase64 };
-    if (forn.ok) body.fornecedor = { email: forn.email, snorder: forn.snorder, confirmado: true };   // confirmado = clicou OK no aviso acima
+    let body;
+    if (forn.ok){
+      // envio ao fornecedor: não manda a SOW, o assunto nem a mensagem; o servidor monta tudo a partir da Snorder
+      body = { orcamentoId: F.orcId, para: F.sel.slice(), fornecedor: { email: forn.email, snorder: forn.snorder, confirmado: true } };   // confirmado = clicou OK no aviso acima
+    } else {
+      const pdfBase64 = await formalBlobParaBase64(F.pdf.blob);
+      body = { orcamentoId: F.orcId, para: F.sel.slice(), assunto: String(F.assunto).trim(), texto: String(F.corpo).trim(), arquivo: F.pdf.nome, pdfBase64 };
+    }
     const { data, error } = await sb.functions.invoke(FORMAL_FN, { body });
     if (error) throw await formalErroFn(error);
     if (!data || data.ok !== true) throw new Error(formalMsgErro(data && data.error, data));
@@ -11424,12 +11432,10 @@ function formalFornDados(F){
   const email = String(F.fornEmail || '').trim().toLowerCase();
   if (!email) return { ok: false, erro: 'Informe o e-mail do fornecedor.' };
   if (!FORMAL_EMAIL_RE.test(email) || email.length > 254) return { ok: false, erro: 'O e-mail do fornecedor é inválido (um único endereço).' };
-  const outras = Array.from(new Set((String(F.assunto || '') + '\n' + String(F.corpo || '')).match(/SNO-\d{4}-\d{3,}/gi) || [])).map(x => x.toUpperCase()).filter(x => x !== F.fornSno);
-  if (outras.length) return { ok: false, erro: 'A mensagem cita outra Snorder (' + outras.join(', ') + '). Para o fornecedor, só pode aparecer a Snorder dele: use o botão "Usar texto padrão" ou apague essas linhas.' };
   return { ok: true, email, snorder: F.fornSno, erro: '' };
 }
 function formalFornResumo(dados){
-  return dados.ok ? '✉️ Vai para <b>' + escapeHtml(dados.email) + '</b> (fornecedor da ' + escapeHtml(dados.snorder) + '), com o PDF da SOW em anexo. Um aviso pede a sua confirmação antes de enviar.' : escapeHtml(dados.erro);
+  return dados.ok ? '✉️ Vai para <b>' + escapeHtml(dados.email) + '</b> (fornecedor da ' + escapeHtml(dados.snorder) + '), com a formalização da própria Snorder em PDF (gerada pelo servidor). A SOW não é enviada. Um aviso pede a sua confirmação antes de enviar.' : escapeHtml(dados.erro);
 }
 function formalFornRender(){
   const F = STATE.formal, el = formalEl('fm-forn'); if (!F || !el) return;
@@ -11441,9 +11447,8 @@ function formalFornRender(){
       '<select id="fm-forn-sno" class="input" onchange="formalFornEscolher(this.value)"><option value="">Escolha a Snorder do fornecedor…</option>' +
         F.snorders.map(x => '<option value="' + escapeHtml(x.numero) + '"' + (x.numero === F.fornSno ? ' selected' : '') + '>' + escapeHtml(x.numero + ' · ' + x.fornecedor) + '</option>').join('') + '</select>' +
       '<input id="fm-forn-email" type="email" class="input" autocomplete="off" placeholder="E-mail do fornecedor" value="' + escapeHtml(F.fornEmail) + '" oninput="formalFornEmail(this.value)">' +
-      '<div class="flex items-center gap-2 flex-wrap"><button type="button" class="btn btn-ghost text-xs" onclick="formalFornTextoPadrao()">Usar texto padrão de instruções da Snorder</button></div>' +
       '<div id="fm-forn-resumo" class="text-xs ' + (dados.ok ? '' : 'text-ink-400') + '">' + formalFornResumo(dados) + '</div>' +
-      '<div class="text-xs text-ink-500">O fornecedor recebe o PDF da SOW deste orçamento. Só a Snorder dele pode ser citada na mensagem. Para o outro caminho (o time encaminha o PDF + instruções), deixe desmarcado.</div></div>' : '') + '</div>';
+      '<div class="text-xs text-ink-500">O fornecedor recebe somente a formalização da própria Snorder (PDF gerado pelo servidor com os dados dele e as instruções de NF). A SOW, o valor aprovado, o preço do cliente, o saldo, a margem e as outras Snorders não são enviados; o assunto e a mensagem desta tela também não vão para ele. Se houver pessoas da Snack marcadas acima, elas recebem essa mesma versão. Para o outro caminho (o time encaminha o PDF + instruções), deixe desmarcado.</div></div>' : '') + '</div>';
 }
 function formalFornLigar(on){ const F = STATE.formal; if (!F) return; F.fornOn = !!on; formalFornRender(); formalRenderEnvio(); }
 function formalFornEscolher(num){

@@ -41,3 +41,10 @@ Ver PASSO-A-PASSO.md da cópia do financeiro. Segredo fica em Script Properties 
 - **Painel Snorder × NF — acesso (decisão do Nick)**: continua visível para quem tem acesso a orçamentos no país (RLS por país), **sem controle por job por enquanto**. Financeiro/admin continuam vendo tudo. Se um dia for preciso restringir por job, é uma mudança de política RLS em `snorder_nfs` (não precisa mexer no app).
 - **Apps Script**: o campo "Nº da Snorder" é **opcional** (vazio ou "Sem Snorder" passam; só a planilha marca "SEM SNORDER (classificar)"). As colunas novas ficam no fim de `db_fornecedores`; R/S/T de `backlog fornecedores` não são tocadas (ver PASSO-A-PASSO.md da cópia do financeiro).
 
+
+## Atualização 14/12 (Nick): o fornecedor recebe SÓ a formalização da própria Snorder
+- No envio "direto ao fornecedor", o **servidor** (`formalizacao-mail`) ignora o assunto, a mensagem e o anexo (SOW) que o navegador manda e monta ele mesmo o assunto, o texto e o PDF a partir da Snorder lida do banco (`fornecedor_pdf.ts`). A SOW nunca é anexada nesse fluxo.
+- O PDF/e-mail do fornecedor traz: fornecedor (nome e CNPJ, se cadastrado), nº da Snorder, cliente (já aparece no PDF da Snorder entregue ao fornecedor), serviço/escopo (categoria), valor da contratação com o fornecedor, condições de pagamento (genéricas: conforme combinado; parcelas = uma NF por parcela) e as instruções de NF com `https://pagamento.redesnack.com.br` e financeiro@.
+- Não traz: SOW, valor aprovado do orçamento, preço do cliente, saldo, margem, outras Snorders, nº do job, observações internas.
+- O app não envia mais a SOW/assunto/mensagem nesse fluxo e o aviso de confirmação explica o que o fornecedor recebe. Pessoas da Snack marcadas no mesmo envio recebem essa mesma versão do fornecedor.
+- Testes: `node --test supabase/functions/formalizacao-mail/handler.test.ts` (12 testes; extrai o texto do PDF com pdftotext e confere que nada interno aparece).

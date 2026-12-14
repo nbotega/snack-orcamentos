@@ -32,8 +32,8 @@ const deps: Deps = {
     return !!data;
   },
   async snorderAtiva(orcamentoId, numero) {
-    const { data } = await admin.from("snorders").select("id").eq("orcamento_id", orcamentoId).eq("numero", numero).eq("status", "Ativa").maybeSingle();
-    return !!data;
+    const { data } = await admin.from("snorders").select("numero, fornecedor, fornecedor_cnpj, categoria, valor, cliente, pais, status").eq("orcamento_id", orcamentoId).eq("numero", numero).eq("status", "Ativa").maybeSingle();
+    return data ?? null;
   },
   async enviosRecentes(email, desdeIso) {
     const { count } = await admin.from("formalizacao_envios").select("id", { count: "exact", head: true })
