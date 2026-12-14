@@ -2,6 +2,7 @@
 // mas enviado com nodemailer: ver smtp.ts, o denomailer quebrava o assunto longo). Regras de segurança e limites ficam em handler.ts (testado localmente com transporte falso).
 // Secrets (Supabase > Edge Functions > Secrets): ORC_SMTP_USER, ORC_SMTP_PASS (senha de app) e, se não forem os padrões,
 // ORC_SMTP_HOST (smtp.gmail.com) e ORC_SMTP_PORT (465). SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY já vêm prontos.
+// Fluxo "fornecedor" (body.fornecedor): único caso em que o destinatário pode estar fora do cadastro (ver handler.ts). Registra em formalizacao_envios.externos/snorder_numero (migration 2026-12-14_formalizacao_envios_externos).
 // Deploy com verify_jwt = true (o gateway já recusa quem não tem JWT; o handler valida de novo).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
@@ -22,12 +23,16 @@ const deps: Deps = {
     return (data?.user?.email ?? "").toLowerCase() || null;
   },
   async listarUsuarios() {
-    const { data, error } = await admin.from("usuarios_acesso").select("email, nome, ativo");
+    const { data, error } = await admin.from("usuarios_acesso").select("email, nome, ativo, admin, areas, abas");
     if (error) throw new Error("usuarios: " + error.message);
     return data ?? [];
   },
   async orcamentoExiste(id) {
     const { data } = await admin.from("orcamentos").select("id").eq("id", id).maybeSingle();
+    return !!data;
+  },
+  async snorderAtiva(orcamentoId, numero) {
+    const { data } = await admin.from("snorders").select("id").eq("orcamento_id", orcamentoId).eq("numero", numero).eq("status", "Ativa").maybeSingle();
     return !!data;
   },
   async enviosRecentes(email, desdeIso) {

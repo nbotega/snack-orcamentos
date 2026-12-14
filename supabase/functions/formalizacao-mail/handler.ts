@@ -2,12 +2,19 @@
 // assim os testes locais usam transporte falso e nunca mandam e-mail de verdade.
 // Fluxo: JWT válido → quem chama é usuário ativo do cadastro → destinatários (todos do cadastro, ativos) →
 // limites (nº de destinatários, tamanho/tipo do anexo, envios por hora) → envia (ou dry-run) → registra.
+// Exceção ÚNICA à lista de usuários cadastrados: o fluxo "fornecedor" (body.fornecedor), usado só pela Formalização de uma Snorder.
+// Ele libera UM e-mail externo (o do fornecedor) e só se: o usuário tem acesso a Snorder/Financeiro/admin, confirmou o destinatário
+// (confirmado === true, enviado pelo clique de confirmação no app), a Snorder está Ativa e é do orçamento informado, e o texto não cita
+// outras Snorders. Todo o resto continua só para usuários ativos do cadastro. O envio externo fica registrado (externos, snorder_numero).
 
 export const MAX_DESTINATARIOS = 20;
 export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MB de PDF (decodificado)
 export const MAX_ASSUNTO = 200;
 export const MAX_TEXTO = 10000;
 export const LIMITE_ENVIOS_HORA = 20; // por usuário, contando só os enviados
+export const NF_EMAIL_FINANCEIRO = "financeiro@redesnack.com.br";
+const SNORDER_RE = /^SNO-\d{4}-\d{3,}$/;
+const SNORDER_EM_TEXTO_RE = /SNO-\d{4}-\d{3,}/gi;
 
 export const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -17,7 +24,11 @@ export const CORS = {
 const EMAIL_RE = /^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]+$/;
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
-export interface Usuario { email: string; nome: string | null; ativo: boolean | null }
+export interface Usuario { email: string; nome: string | null; ativo: boolean | null; admin?: boolean | null; areas?: string[] | null; abas?: string[] | null }
+/** Quem pode mandar a Formalização direto ao fornecedor: o mesmo grupo que vê a aba Snorder (admin, Financeiro ou aba 'snorder'). */
+export function podeEnviarFornecedor(u: Usuario): boolean {
+  return u.ativo !== false && (u.admin === true || (u.areas ?? []).includes("Financeiro") || (u.abas ?? []).includes("snorder"));
+}
 export interface Mensagem {
   para: string[]; assunto: string; texto: string; html: string; replyTo: string; deNome: string;
   anexo: { nome: string; base64: string; bytes: number };
@@ -25,6 +36,7 @@ export interface Mensagem {
 export interface Registro {
   orcamento_id: string | null; enviado_por: string; destinatarios: string[]; assunto: string;
   anexo_nome: string; anexo_bytes: number; status: "enviado" | "falha"; erro: string | null;
+  externos: string[]; snorder_numero: string | null;
 }
 export interface Deps {
   smtpConfigurado(): boolean;
@@ -32,6 +44,8 @@ export interface Deps {
   emailDoToken(authorization: string): Promise<string | null>;
   listarUsuarios(): Promise<Usuario[]>;
   orcamentoExiste(id: string): Promise<boolean>;
+  /** Snorder com esse número, status Ativa e do orçamento informado */
+  snorderAtiva(orcamentoId: string, numero: string): Promise<boolean>;
   enviosRecentes(email: string, desdeIso: string): Promise<number>;
   enviar(m: Mensagem): Promise<void>;
   registrar(r: Registro): Promise<void>;
@@ -49,18 +63,19 @@ export function nomeArquivoSeguro(n: unknown): string {
 }
 
 /** Frase fixa do rodapé (HTML e texto): "Enviado por <nome> <<email>> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Não responda esse email." */
-export function fraseEnvio(nome: string, email: string): string {
+export function fraseEnvio(nome: string, email: string, externo = false): string {
+  if (externo) return `Enviado por ${limpaLinha(nome)} <${limpaLinha(email)}> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Dúvidas: ${NF_EMAIL_FINANCEIRO}.`;
   return `Enviado por ${limpaLinha(nome)} <${limpaLinha(email)}> pela plataforma Snack Orçamentos, com a SOW em anexo (PDF). Não responda esse email.`;
 }
-export function textoEmail(texto: string, nome: string, email: string): string {
-  return `${texto}\n\n${fraseEnvio(nome, email)}\n`;
+export function textoEmail(texto: string, nome: string, email: string, externo = false): string {
+  return `${texto}\n\n${fraseEnvio(nome, email, externo)}\n`;
 }
 
-export function htmlEmail(assunto: string, texto: string, nome: string, email: string): string {
+export function htmlEmail(assunto: string, texto: string, nome: string, email: string, externo = false): string {
   const paras = texto.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#111">${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
   return `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F5F3ED;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"><div style="max-width:600px;margin:0 auto;padding:28px 18px">
 <div style="background:#ffffff;border-radius:16px;padding:24px 22px;border:1px solid rgba(17,17,17,.08)"><h1 style="margin:0 0 16px;font-size:20px;line-height:1.25;color:#111">${esc(assunto)}</h1>${paras}</div>
-<p style="font-size:12px;color:#6E6A84;margin:16px 4px 0;line-height:1.5">${esc(fraseEnvio(nome, email))}</p></div></body></html>`;
+<p style="font-size:12px;color:#6E6A84;margin:16px 4px 0;line-height:1.5">${esc(fraseEnvio(nome, email, externo))}</p></div></body></html>`;
 }
 
 export function criarHandler(deps: Deps) {
@@ -85,18 +100,36 @@ export function criarHandler(deps: Deps) {
     const eu = porEmail.get(caller);
     if (!eu || eu.ativo === false) return json({ error: "sem_acesso" }, 403);
 
-    // 4) destinatários: lista, limite, formato e existência no cadastro
-    if (!Array.isArray(b.para) || !b.para.length) return json({ error: "sem_destinatarios" }, 400);
-    if (b.para.length > MAX_DESTINATARIOS * 3) return json({ error: "muitos_destinatarios", max: MAX_DESTINATARIOS }, 400);
+    // 4) destinatários: lista (usuários cadastrados), limite, formato e existência no cadastro
+    //    + fluxo "fornecedor": um único e-mail externo, só para quem pode e só com a Snorder Ativa do orçamento
+    const forn = b.fornecedor;
+    const temForn = forn != null;
+    if (temForn && (typeof forn !== "object" || Array.isArray(forn))) return json({ error: "fornecedor_invalido" }, 400);
+    const f = (forn ?? {}) as Record<string, unknown>;
+    const paraBruto = b.para == null && temForn ? [] : b.para;
+    if (!Array.isArray(paraBruto) || (!paraBruto.length && !temForn)) return json({ error: "sem_destinatarios" }, 400);
+    if (paraBruto.length > MAX_DESTINATARIOS * 3) return json({ error: "muitos_destinatarios", max: MAX_DESTINATARIOS }, 400);
     const para: string[] = [];
-    for (const x of b.para) {
+    for (const x of paraBruto) {
       const e = String(x ?? "").trim().toLowerCase();
       if (!EMAIL_RE.test(e)) return json({ error: "destinatario_invalido" }, 400);
       if (!para.includes(e)) para.push(e);
     }
-    if (para.length > MAX_DESTINATARIOS) return json({ error: "muitos_destinatarios", max: MAX_DESTINATARIOS }, 400);
     const fora = para.filter((e) => { const u = porEmail.get(e); return !u || u.ativo === false; });
     if (fora.length) return json({ error: "destinatario_nao_cadastrado", emails: fora }, 400);
+    let fornEmail: string | null = null;
+    let fornSnorder: string | null = null;
+    if (temForn) {
+      if (!podeEnviarFornecedor(eu)) return json({ error: "sem_permissao_fornecedor" }, 403);
+      fornEmail = String(f.email ?? "").trim().toLowerCase();
+      if (!EMAIL_RE.test(fornEmail) || fornEmail.length > 254) return json({ error: "fornecedor_email_invalido" }, 400);
+      if (f.confirmado !== true) return json({ error: "fornecedor_sem_confirmacao" }, 400);
+      fornSnorder = String(f.snorder ?? "").trim().toUpperCase();
+      if (!SNORDER_RE.test(fornSnorder)) return json({ error: "fornecedor_snorder_invalida" }, 400);
+      if (!para.includes(fornEmail)) para.push(fornEmail);
+    }
+    if (!para.length) return json({ error: "sem_destinatarios" }, 400);
+    if (para.length > MAX_DESTINATARIOS) return json({ error: "muitos_destinatarios", max: MAX_DESTINATARIOS }, 400);
 
     // 5) assunto, texto, orçamento
     const assunto = limpaLinha(b.assunto).slice(0, MAX_ASSUNTO);
@@ -106,6 +139,14 @@ export function criarHandler(deps: Deps) {
     if (texto.length > MAX_TEXTO) return json({ error: "mensagem_grande", max: MAX_TEXTO }, 400);
     const orcId = b.orcamentoId == null || b.orcamentoId === "" ? null : String(b.orcamentoId).slice(0, 100);
     if (orcId && !(await deps.orcamentoExiste(orcId))) return json({ error: "orcamento_nao_encontrado" }, 404);
+    if (temForn) {
+      if (!orcId) return json({ error: "orcamento_nao_encontrado" }, 404);
+      if (!(await deps.snorderAtiva(orcId, fornSnorder!))) return json({ error: "fornecedor_snorder_invalida" }, 400);
+      // o fornecedor só recebe a própria Snorder: nada de citar outra (valor/fornecedor de terceiros)
+      const citadas = new Set((`${assunto}\n${texto}`.match(SNORDER_EM_TEXTO_RE) ?? []).map((s) => s.toUpperCase()));
+      citadas.delete(fornSnorder!);
+      if (citadas.size) return json({ error: "texto_cita_outra_snorder", snorders: [...citadas] }, 400);
+    }
 
     // 6) anexo: base64 válido, PDF de verdade, tamanho máximo
     const b64 = typeof b.pdfBase64 === "string" ? b.pdfBase64.replace(/\s+/g, "") : "";
@@ -122,15 +163,15 @@ export function criarHandler(deps: Deps) {
     if (await deps.enviosRecentes(caller, desde) >= LIMITE_ENVIOS_HORA) return json({ error: "limite_envios" }, 429);
 
     // 8) dry-run: valida tudo e para antes de enviar/registrar
-    if (b.dryRun === true) return json({ ok: true, dryRun: true, para, anexo: anexoNome, bytes });
+    if (b.dryRun === true) return json({ ok: true, dryRun: true, para, externos: fornEmail ? [fornEmail] : [], anexo: anexoNome, bytes });
     if (!deps.smtpConfigurado()) return json({ error: "smtp_nao_configurado" }, 500);
 
     const deNome = String(eu.nome ?? "").trim() || caller;
     const msg: Mensagem = {
-      para, assunto, texto: textoEmail(texto, deNome, caller), replyTo: caller, deNome, html: htmlEmail(assunto, texto, deNome, caller),
+      para, assunto, texto: textoEmail(texto, deNome, caller, !!fornEmail), replyTo: caller, deNome, html: htmlEmail(assunto, texto, deNome, caller, !!fornEmail),
       anexo: { nome: anexoNome, base64: b64, bytes },
     };
-    const reg: Registro = { orcamento_id: orcId, enviado_por: caller, destinatarios: para, assunto, anexo_nome: anexoNome, anexo_bytes: bytes, status: "enviado", erro: null };
+    const reg: Registro = { orcamento_id: orcId, enviado_por: caller, destinatarios: para, assunto, anexo_nome: anexoNome, anexo_bytes: bytes, status: "enviado", erro: null, externos: fornEmail ? [fornEmail] : [], snorder_numero: fornSnorder };
     try {
       await deps.enviar(msg);
     } catch (e) {
@@ -140,6 +181,6 @@ export function criarHandler(deps: Deps) {
     }
     let registrado = true;
     try { await deps.registrar(reg); } catch (_) { registrado = false; } // e-mail já saiu: não devolver erro por causa do registro
-    return json({ ok: true, para, anexo: anexoNome, registrado });
+    return json({ ok: true, para, externos: fornEmail ? [fornEmail] : [], anexo: anexoNome, registrado });
   };
 }

@@ -28,3 +28,16 @@ Pedido do Nick (Financeiro): ligar cada NF de fornecedor à sua Snorder (SNO-AAA
 
 ## Apps Script (RECEBIMENTO NFs OFICIAL)
 Ver PASSO-A-PASSO.md da cópia do financeiro. Segredo fica em Script Properties (`SNORDER_SEGREDO`), nunca no código.
+
+## Atualização 14/12 (respostas do Nick)
+- **Link do formulário**: o texto de Formalização, o PDF da Snorder e o botão "Instruções NF" agora usam o link mascarado `https://pagamento.redesnack.com.br` (redireciona para a implantação V1 do Apps Script). O endereço `/exec` não aparece mais no app. Constante única: `NF_FORM_URL` (index.html).
+- **Formalização, duas maneiras** (convivem):
+  - (a) o time encaminha o PDF + instruções, como antes (texto da Formalização e botão "Instruções NF" → "Abrir no e-mail"/"Copiar texto");
+  - (b) **envio direto ao fornecedor**: no modal da Formalização, caixa "Enviar também direto ao fornecedor (e-mail fora da Snack)" (aparece para Financeiro, administradores e quem tem a aba Snorder, quando o orçamento tem Snorder ativa). Escolhe-se a Snorder, digita-se **um** e-mail, o app mostra o destinatário na tela e abre um aviso de confirmação ("este e-mail vai sair da Snack para um endereço EXTERNO…") antes de enviar. Nada é enviado sem o clique em Enviar + OK no aviso.
+  - O texto padrão do fornecedor é o das Instruções da Snorder escolhida (o texto automático da Formalização lista todas as Snorders do job e **não** pode ir ao fornecedor: a mensagem não pode citar outra Snorder; o app e o servidor bloqueiam).
+  - Anexo: o PDF da SOW do orçamento (o mesmo da Formalização). O aviso do app lembra disso.
+- **Edge Function `formalizacao-mail`** (v5): a regra "só usuários ativos do cadastro" continua para tudo. Única exceção: `body.fornecedor = { email, snorder, confirmado: true }`, aceita só se (1) quem chama é admin, Financeiro ou tem a aba `snorder`; (2) `confirmado === true` (o app só manda depois do OK no aviso); (3) a Snorder está **Ativa** e é do orçamento informado; (4) um único e-mail válido; (5) assunto/texto não citam outra Snorder. Mesmos limites de antes (20 destinatários, PDF ≤ 5 MB, 20 envios/hora). Rodapé do e-mail externo: "Dúvidas: financeiro@redesnack.com.br" (em vez de "Não responda"). Registro em `formalizacao_envios` (colunas novas `externos` e `snorder_numero`, migration `2026-12-14_formalizacao_envios_externos.sql`).
+- **Testes**: `node --test supabase/functions/formalizacao-mail/handler.test.ts` (9 testes, transporte falso: nenhum e-mail real).
+- **Painel Snorder × NF — acesso (decisão do Nick)**: continua visível para quem tem acesso a orçamentos no país (RLS por país), **sem controle por job por enquanto**. Financeiro/admin continuam vendo tudo. Se um dia for preciso restringir por job, é uma mudança de política RLS em `snorder_nfs` (não precisa mexer no app).
+- **Apps Script**: o campo "Nº da Snorder" é **opcional** (vazio ou "Sem Snorder" passam; só a planilha marca "SEM SNORDER (classificar)"). As colunas novas ficam no fim de `db_fornecedores`; R/S/T de `backlog fornecedores` não são tocadas (ver PASSO-A-PASSO.md da cópia do financeiro).
+
