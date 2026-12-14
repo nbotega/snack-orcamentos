@@ -6,6 +6,8 @@
 // categoria/escopo, valor da contratação com o fornecedor e as instruções de NF (link mascarado + financeiro@).
 // O que NUNCA entra: SOW, valor aprovado do orçamento, preço do cliente, saldo, margem, outras Snorders, nº do job, observações internas.
 
+import { LOGO_SNACK_W, LOGO_SNACK_H, LOGO_SNACK_RGB_FLATE_B64, LOGO_SNACK_ALPHA_FLATE_B64 } from "./logo_snack_pdf.ts";
+
 export const NF_FORM_URL_MASCARADO = "https://pagamento.redesnack.com.br";
 export const NF_EMAIL_FINANCEIRO_FORN = "financeiro@redesnack.com.br";
 
@@ -79,6 +81,9 @@ export function textoFornecedor(s: SnorderFornecedor): string {
   ].join("\n");
 }
 
+// base64 -> string binária (1 caractere = 1 byte), para embutir streams comprimidos no PDF
+function binDe(b64: string): string { return atob(b64); }
+
 // ---------------- PDF mínimo (fontes padrão Helvetica, WinAnsi) ----------------
 const WINANSI_EXTRA: Record<string, number> = {
   "\u20ac": 0x80, "\u201a": 0x82, "\u0192": 0x83, "\u201e": 0x84, "\u2026": 0x85, "\u2020": 0x86, "\u2021": 0x87, "\u02c6": 0x88,
@@ -130,7 +135,9 @@ export function gerarPdfFornecedor(s: SnorderFornecedor): Uint8Array {
   const ROXO = "0.31 0.07 0.88";
   const M = 54, DIR = 541, LARG = DIR - M;
   let y = 790;
-  texto(M, y, "snack", 26, true, "0.07 0.07 0.07");
+  // logo oficial Snack (o mesmo do PDF da Snorder), no lugar da palavra "snack"
+  const logoW = 124, logoH = logoW * LOGO_SNACK_H / LOGO_SNACK_W;
+  ops.push("q " + logoW.toFixed(2) + " 0 0 " + logoH.toFixed(2) + " " + M + " " + (y - 6).toFixed(2) + " cm /Im1 Do Q");
   texto(DIR - largura("FORMALIZAÇÃO DO FORNECEDOR", 11, true), y + 12, "FORMALIZAÇÃO DO FORNECEDOR", 11, true, ROXO);
   texto(DIR - largura("Snorder " + c.numero, 13, true), y - 5, "Snorder " + c.numero, 13, true, "0.07 0.07 0.07");
   y -= 18; linha(M, y, DIR, y, ROXO, 2.2);
@@ -161,11 +168,13 @@ export function gerarPdfFornecedor(s: SnorderFornecedor): Uint8Array {
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> /XObject << /Im1 8 0 R >> >> /Contents 4 0 R >>",
     "<< /Length " + conteudo.length + " >>\nstream\n" + conteudo + "\nendstream",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     "<< /Title " + pdfStr("Formalização Snorder " + c.numero) + " /Creator " + pdfStr("Snack Orçamentos") + " >>",
+    "<< /Type /XObject /Subtype /Image /Width " + LOGO_SNACK_W + " /Height " + LOGO_SNACK_H + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask 9 0 R /Length " + binDe(LOGO_SNACK_RGB_FLATE_B64).length + " >>\nstream\n" + binDe(LOGO_SNACK_RGB_FLATE_B64) + "\nendstream",
+    "<< /Type /XObject /Subtype /Image /Width " + LOGO_SNACK_W + " /Height " + LOGO_SNACK_H + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + binDe(LOGO_SNACK_ALPHA_FLATE_B64).length + " >>\nstream\n" + binDe(LOGO_SNACK_ALPHA_FLATE_B64) + "\nendstream",
   ];
   let pdf = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
   const offs: number[] = [];
