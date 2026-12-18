@@ -6027,6 +6027,7 @@ function aplicarAcessoNaUI(){
 // ---- Tela de gestão (admin) ----
 async function carregarUsuariosAcesso(){
   if (!isAdminAcesso()) return;
+  await carregarFatAcessoLista();
   const { data, error } = await sb.from('usuarios_acesso').select('*').order('admin',{ascending:false}).order('email');
   if (error){ alert('Erro ao carregar usuários: ' + error.message); return; }
   // areas/squads podem não existir ainda no banco (migração 2026-11-23): normaliza pra array só com valores permitidos
@@ -6227,6 +6228,7 @@ function renderUsuarioConfig(i){
         ${linha('Valida NF Rápida', cb(!!u.validador || EMAILS_VALIDADORES.includes(u.email), `setAcessoCampo(${i},'validador',this.checked)`, EMAILS_VALIDADORES.includes(u.email)), 'Pode validar notas da produção')}
         ${linha('Relatório Nota rápida', cb(!!u.relatorio_nf_rapida, `setAcessoCampo(${i},'relatorio_nf_rapida',this.checked)`), 'Gera planilha de todas as notas rápidas (pendentes e validadas)')}
         ${linha('Categorias extras (Nota rápida)', cb(u.nota_rapida_categorias_extras === true, `setAcessoCampo(${i},'nota_rapida_categorias_extras',this.checked)`), 'Mostra Viagens, Ferramentas, Capex, Portugal, Manutenção de Imóvel, Material de Escritório, Tarifa Bancária e New Business no "O que é"')}
+        ${fatAcessoControleHTML(i)}
         <div class="text-[10px] uppercase tracking-widest text-ink-500 font-semibold mb-2 mt-5">Unidades</div>
         ${linha('🇧🇷 Brasil', cb((u.paises||[]).includes('BR'), `toggleAcessoPais(${i},'BR',this.checked)`))}
         ${linha('🇵🇹 Portugal', cb((u.paises||[]).includes('PT'), `toggleAcessoPais(${i},'PT',this.checked)`))}
@@ -12811,6 +12813,67 @@ async function salvarModalFaturamento(){
     if (btn) { btn.disabled = false; btn.textContent = 'Salvar faturamento'; }
   }
 }
+
+/* ===== Faturamento como permissão no cadastro de usuários (18/12/2026) =====
+   Só quem já tem Faturamento vê e altera esse controle. A regra vale no banco (fat_acesso_listar / fat_acesso_definir). */
+STATE.fatAcessoMapa = null; // email -> {pode_ver, concedido_por, concedido_em}
+
+async function carregarFatAcessoLista(){
+  STATE.fatAcessoMapa = null;
+  if (!STATE.fatPode) return;
+  try {
+    const { data, error } = await sb.rpc('fat_acesso_listar');
+    if (error) throw error;
+    const m = {};
+    (data || []).forEach(r => { m[String(r.email||'').toLowerCase()] = r; });
+    STATE.fatAcessoMapa = m;
+  } catch(e){ console.warn('fat_acesso_listar:', e.message || e); }
+}
+
+function fatAcessoControleHTML(i){
+  if (!STATE.fatPode) return ''; // oculto para quem não tem Faturamento (inclusive admin e "Todas as abas")
+  const u = STATE.usuariosAcesso[i]; if (!u) return '';
+  const email = String(u.email||'').toLowerCase();
+  const reg = (STATE.fatAcessoMapa || {})[email];
+  const tem = !!(reg && reg.pode_ver);
+  const quando = reg && reg.concedido_em ? new Date(reg.concedido_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const hint = 'Aba confidencial. Só quem já tem Faturamento pode conceder ou tirar. "Todas as abas" e administrador não liberam.'
+    + (tem && reg.concedido_por ? ` Concedido por ${escapeHtml(reg.concedido_por)}${quando ? ' em ' + quando : ''}.` : '');
+  return `<label class="flex items-center justify-between gap-3 py-2 border-b border-ink-800/60" id="fat-acesso-linha-${i}">
+      <span class="text-sm">Faturamento <span class="text-[10px] text-ink-500">(confidencial)</span><div class="text-[11px] text-ink-500">${hint}</div><div class="text-[11px] text-red-400 hidden" id="fat-acesso-erro-${i}"></div></span>
+      <input type="checkbox" ${tem?'checked':''} onchange="definirFatAcessoUsuario(${i}, this)" class="accent-orange-500 w-4 h-4 cursor-pointer">
+    </label>`;
+}
+
+async function definirFatAcessoUsuario(i, el){
+  const u = STATE.usuariosAcesso[i]; if (!u) return;
+  const quer = !!el.checked;
+  const nome = u.nome || u.email;
+  if (!confirm(quer ? `Conceder acesso à aba Faturamento para ${nome}?` : `Tirar o acesso à aba Faturamento de ${nome}?`)) { el.checked = !quer; return; }
+  el.disabled = true;
+  const erroEl = document.getElementById('fat-acesso-erro-' + i);
+  if (erroEl) erroEl.classList.add('hidden');
+  try {
+    const { error } = await sb.rpc('fat_acesso_definir', { p_email: u.email, p_pode: quer });
+    if (error) throw error;
+    await carregarFatAcessoLista();
+    if (String(u.email||'').toLowerCase() === String(STATE.currentUser?.email||'').toLowerCase()) {
+      try { const { data: fp } = await sb.rpc('fat_pode'); STATE.fatPode = (fp === true); } catch(e){}
+      aplicarAcessoNaUI();
+    }
+  } catch(e){
+    el.checked = !quer;
+    if (erroEl) { erroEl.textContent = e.message || String(e); erroEl.classList.remove('hidden'); }
+    else alert('Erro ao alterar Faturamento: ' + (e.message || e));
+  } finally {
+    el.disabled = false;
+    const msg = erroEl && !erroEl.classList.contains('hidden') ? erroEl.textContent : '';
+    const cont = document.getElementById('modal-usuario-conteudo');
+    if (cont) cont.innerHTML = renderUsuarioConfig(i);
+    if (msg) { const e2 = document.getElementById('fat-acesso-erro-' + i); if (e2) { e2.textContent = msg; e2.classList.remove('hidden'); } }
+  }
+}
+
 </script>
 </body>
 </html>
