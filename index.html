@@ -12616,10 +12616,11 @@ function abrirModalFaturamento(orcId){
         data_vencimento: p.data_vencimento ? String(p.data_vencimento).slice(0,10) : '',
         data_limite_faturamento: p.data_limite_faturamento ? String(p.data_limite_faturamento).slice(0,10) : '',
         data_pagamento: p.data_pagamento ? String(p.data_pagamento).slice(0,10) : '',
+        data_emissao: p.data_emissao ? String(p.data_emissao).slice(0,10) : '',
         numero_nf: p.numero_nf || '',
         observacao: p.observacao || ''
       }))
-    : [{ parcela_num: 1, valor: recAjust, data_vencimento: '', data_limite_faturamento: '', data_pagamento: '', numero_nf: '', observacao: '' }];
+    : [{ parcela_num: 1, valor: recAjust, data_vencimento: '', data_limite_faturamento: '', data_pagamento: '', data_emissao: '', numero_nf: '', observacao: '' }];
   STATE.fatModal = {
     orcId: String(o.id), cliente: o.cliente || '—', projeto: o.projeto || '—', vendedor: o.vendedor || '—',
     meses: o.meses || 1, jaFaturado: !!reg, faturado: true,
@@ -12645,7 +12646,7 @@ function fatModalDividirParcelas(qtdStr){
     novas.push({
       parcela_num: i + 1, valor: Number((valCent / 100).toFixed(2)),
       data_vencimento: prev.data_vencimento || '', data_limite_faturamento: prev.data_limite_faturamento || '',
-      data_pagamento: prev.data_pagamento || '', numero_nf: prev.numero_nf || '', observacao: prev.observacao || ''
+      data_pagamento: prev.data_pagamento || '', data_emissao: prev.data_emissao || '', numero_nf: prev.numero_nf || '', observacao: prev.observacao || ''
     });
   }
   m.parcelas = novas; m.erro = ''; renderModalFaturamento();
@@ -12655,7 +12656,7 @@ function fatModalAddParcela(){
   const m = STATE.fatModal; if (!m) return;
   const somaAtual = m.parcelas.reduce((s, p) => s + Number(p.valor || 0), 0);
   const falta = Math.max(0, Number(((m.receitaAjustada || 0) - somaAtual).toFixed(2)));
-  m.parcelas.push({ parcela_num: m.parcelas.length + 1, valor: falta, data_vencimento: '', data_limite_faturamento: '', data_pagamento: '', numero_nf: '', observacao: '' });
+  m.parcelas.push({ parcela_num: m.parcelas.length + 1, valor: falta, data_vencimento: '', data_limite_faturamento: '', data_pagamento: '', data_emissao: '', numero_nf: '', observacao: '' });
   m.erro = ''; renderModalFaturamento();
 }
 
@@ -12726,7 +12727,7 @@ function renderModalFaturamento(){
       <div class="overflow-x-auto rounded-xl border border-ink-800">
         <table class="w-full text-xs">
           <thead class="bg-ink-900 text-[10px] uppercase tracking-wider text-ink-400">
-            <tr><th class="py-2 px-2 text-center">#</th><th class="py-2 px-2 text-right">Valor *</th><th class="py-2 px-2 text-left">Data vencimento *</th><th class="py-2 px-2 text-left">Data limite fat. *</th><th class="py-2 px-2 text-left">Data pagamento</th><th class="py-2 px-2 text-left">Nº NF</th><th class="py-2 px-2 text-left">Observação</th><th class="py-2 px-2"></th></tr>
+            <tr><th class="py-2 px-2 text-center">#</th><th class="py-2 px-2 text-right">Valor *</th><th class="py-2 px-2 text-left">Data vencimento *</th><th class="py-2 px-2 text-left">Data limite fat. *</th><th class="py-2 px-2 text-left">Data pagamento</th><th class="py-2 px-2 text-left">Data de emissão</th><th class="py-2 px-2 text-left">Nº NF</th><th class="py-2 px-2 text-left">Observação</th><th class="py-2 px-2"></th></tr>
           </thead>
           <tbody>
             ${m.parcelas.map((p, i) => `
@@ -12736,6 +12737,7 @@ function renderModalFaturamento(){
               <td class="py-1.5 px-1.5"><input type="date" class="input text-xs py-1.5 px-2" value="${escapeHtml(p.data_vencimento)}" onchange="fatModalSetParcela(${i}, 'data_vencimento', this.value)"></td>
               <td class="py-1.5 px-1.5"><input type="date" class="input text-xs py-1.5 px-2" value="${escapeHtml(p.data_limite_faturamento)}" onchange="fatModalSetParcela(${i}, 'data_limite_faturamento', this.value)"></td>
               <td class="py-1.5 px-1.5"><input type="date" class="input text-xs py-1.5 px-2" value="${escapeHtml(p.data_pagamento)}" onchange="fatModalSetParcela(${i}, 'data_pagamento', this.value)"></td>
+              <td class="py-1.5 px-1.5"><input type="date" class="input text-xs py-1.5 px-2" value="${escapeHtml(p.data_emissao || '')}" onchange="fatModalSetParcela(${i}, 'data_emissao', this.value)"></td>
               <td class="py-1.5 px-1.5"><input type="text" class="input text-xs py-1.5 px-2" style="min-width:95px" placeholder="A informar" value="${escapeHtml(p.numero_nf)}" oninput="fatModalSetParcela(${i}, 'numero_nf', this.value)"></td>
               <td class="py-1.5 px-1.5"><input type="text" class="input text-xs py-1.5 px-2" style="min-width:130px" placeholder="Opcional" value="${escapeHtml(p.observacao)}" oninput="fatModalSetParcela(${i}, 'observacao', this.value)"></td>
               <td class="py-1.5 px-1.5 text-center">${m.parcelas.length > 1 ? `<button class="text-ink-500 hover:text-red-400 px-1" title="Remover parcela" onclick="fatModalRemParcela(${i})">✕</button>` : ''}</td>
@@ -12794,6 +12796,7 @@ async function salvarModalFaturamento(){
       data_vencimento: p.data_vencimento,
       data_limite_faturamento: p.data_limite_faturamento,
       data_pagamento: p.data_pagamento || null,
+      data_emissao: p.data_emissao || null,
       numero_nf: (p.numero_nf || '').trim() || null,
       observacao: (p.observacao || '').trim() || null
     });
