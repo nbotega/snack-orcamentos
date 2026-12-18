@@ -12463,8 +12463,12 @@ function fatFmtInput(n){
 }
 
 function fatAprovados(){
+  // Mesmo critério do Backlog (11/12/2026): aprovado com receita zero (nula, vazia ou 0,00) fica fora
+  // da aba Faturamento — lista, contadores, totais e filtros (inclusive a lista de vendedores).
+  // Exceção de segurança: se o JOB já está em faturamento (travado), continua aparecendo para poder ser editado ou desfaturado.
   return (STATE.orcamentos || [])
     .filter(o => o.status === 'Aprovada')
+    .filter(o => !backlogReceitaZero(calcular(o)) || !!(STATE.fatMapa && STATE.fatMapa[String(o.id)]) || orcamentoEstaFaturado(o.id))
     .sort((a,b) => String(b.id).localeCompare(String(a.id), undefined, { numeric: true }));
 }
 
