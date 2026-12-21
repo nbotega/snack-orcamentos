@@ -6672,6 +6672,56 @@ function nrFaturaCelula(p){
   const ops = nrFaturaOpcoes();
   return `<td class="p-2"><select class="input py-1 px-2 text-xs nr-fatura-sel" style="min-width:100px" data-pid="${p.id}" onchange="salvarFaturaNota('${p.id}', this.value, this)" title="Fatura do cartão a que esta despesa pertence"><option value="" ${!p.fatura_cartao?'selected':''}>—</option>${ops.map(k=>`<option value="${k}" ${p.fatura_cartao===k?'selected':''}>${nrFaturaLabel(k)}</option>`).join('')}</select></td>`;
 }
+// Parcela editável inline (pedido do Nick, 21/12/2026). Formato X/Y (1 ≤ X ≤ Y ≤ 99). Vazio = sem parcela.
+// Sugestão automática a partir da OBS ("PARCELA 03 de 04", "parcela 3 de 4", "3/4"): só quando o campo está vazio; nunca sobrescreve valor manual.
+function nrParcelaDaObs(obs, soExplicito){
+  const s = String(obs||'');
+  let m = s.match(/parc(?:ela)?\.?\s*(\d{1,2})\s*(?:de|\/)\s*(\d{1,2})/i) || (!soExplicito && s.match(/(?:^|[^\d\/])(\d{1,2})\s*(?:\/|\s+de\s+)\s*(\d{1,2})(?![\d\/])/i));
+  if (!m) return null;
+  const x = parseInt(m[1],10), y = parseInt(m[2],10);
+  return (x >= 1 && y >= x && y <= 99) ? { num: x, total: y } : null;
+}
+function nrParseParcela(txt){
+  const s = String(txt||'').trim();
+  if (!s || s === '—' || s === '-') return { vazio: true };
+  const m = s.match(/^(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})$/i);
+  if (!m) return { erro: 'Use o formato X/Y, por exemplo 3/4.' };
+  const x = parseInt(m[1],10), y = parseInt(m[2],10);
+  if (x < 1) return { erro: 'A parcela tem que ser 1 ou mais.' };
+  if (y < x) return { erro: 'O total de parcelas não pode ser menor que a parcela.' };
+  if (y > 99) return { erro: 'No máximo 99 parcelas.' };
+  return { num: x, total: y };
+}
+function nrParcelaCelula(p){
+  const val = p.parcela_total ? p.parcela_num + '/' + p.parcela_total : '';
+  const sug = !val ? nrParcelaDaObs(p.obs) : null;
+  const ph = sug ? sug.num + '/' + sug.total : '—';
+  const tit = sug ? 'Sugestão pela OBS: ' + ph + '. Enter ou ✓ grava. Formato X/Y; apague para limpar.' : 'Parcela desta linha (X/Y, ex.: 3/4). Apague para limpar.';
+  return '<td class="p-2 text-center whitespace-nowrap"><input type="text" inputmode="numeric" maxlength="7" class="input py-1 px-2 text-xs text-center tabular-nums nr-parcela-inp" style="width:62px" data-pid="'+p.id+'" data-orig="'+val+'" value="'+val+'" placeholder="'+ph+'" title="'+escapeHtml(tit)+'" onkeydown="if(event.key===\'Enter\'){this.blur();}else if(event.key===\'Escape\'){this.value=this.dataset.orig;this.blur();}" onblur="salvarParcelaNota(\''+p.id+'\', this)">'
+    + (sug ? '<button type="button" class="ml-1 text-[11px] text-green-400 hover:text-green-300" title="Usar a sugestão da OBS ('+ph+')" onclick="const i=this.previousElementSibling;i.value=\''+ph+'\';salvarParcelaNota(\''+p.id+'\', i)">✓</button>' : '')
+    + '</td>';
+}
+async function salvarParcelaNota(id, el){
+  if (!el || el.dataset.salvando) return;
+  const r = nrParseParcela(el.value);
+  if (r.erro){ alert(r.erro); el.value = el.dataset.orig || ''; return; }
+  const novo = r.vazio ? '' : r.num + '/' + r.total;
+  if (novo === (el.dataset.orig || '')){ el.value = novo; return; }
+  const p = (STATE.pagamentos||[]).find(x => String(x.id) === String(id));
+  el.dataset.salvando = '1';
+  try {
+    const upd = r.vazio ? { parcela_num: null, parcela_total: null } : { parcela_num: r.num, parcela_total: r.total };
+    const { error } = await sb.from('pagamentos').update({ ...upd, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error){ if (colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
+    if (p){ p.parcela_num = upd.parcela_num; p.parcela_total = upd.parcela_total; }
+    el.value = novo; el.dataset.orig = novo;
+    const b = el.nextElementSibling; if (b && b.tagName === 'BUTTON') b.remove();
+    el.classList.add('ring-1','ring-green-500'); setTimeout(()=>el.classList.remove('ring-1','ring-green-500'), 900);
+  } catch(e){
+    el.value = el.dataset.orig || '';
+    alert('Erro ao salvar a parcela: ' + (e.message||e));
+  } finally { delete el.dataset.salvando; }
+}
 function nrBarraSelecaoHTML(){
   const ops = nrFaturaOpcoes();
   return `<div class="card p-3 flex items-center gap-x-5 gap-y-2 flex-wrap">
@@ -7150,7 +7200,8 @@ async function salvarNotaRapida(){
       const grupo = nrUuid();
       linhas = valores.map((v, i) => ({ ...dados, valor: v, parcela_grupo: grupo, parcela_num: i + 1, parcela_total: nParcelas, pais: STATE.pais }));
     } else {
-      linhas = [{ ...dados, pais: STATE.pais }];
+      const pObs = nrParcelaDaObs(obs, true); // na gravação só o padrão explícito "parcela X de Y"
+      linhas = [{ ...dados, ...(pObs ? { parcela_num: pObs.num, parcela_total: pObs.total } : {}), pais: STATE.pais }];
     }
     const { error } = await sb.from('pagamentos').insert(linhas.length === 1 ? linhas[0] : linhas);
     if (error){ if (parcelado && colunaInexistente(error)) throw new Error(nrMsgMigracao()); throw error; }
@@ -8277,7 +8328,7 @@ function renderValidadorNotas(){
                 <td class="p-3">${cliente}</td>
                 <td class="p-3 font-mono text-center ${p.final_cartao?'':'text-ink-600'}">${p.final_cartao ? '••••'+p.final_cartao : '—'}</td>
                 <td class="p-3 text-right font-bold tabular-nums">${fmtMoeda(p.valor, 2)}</td>
-                <td class="p-3 text-center tabular-nums whitespace-nowrap ${p.parcela_total?'':'text-ink-600'}">${nrParcelaLabel(p)}</td>
+                ${nrParcelaCelula(p)}
                 ${nrFaturaCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap">${p.data_compra ? fmtData(p.data_compra) : '<span class="text-ink-600">—</span>'}</td>
                 <td class="p-3 tabular-nums text-ink-400 whitespace-nowrap">${fmtData(p.data_pagamento)}</td>
@@ -8379,7 +8430,7 @@ function renderValidadasNotas(nPend){
                 <td class="p-3">${cliente}</td>
                 <td class="p-3 font-mono text-center ${p.final_cartao?'':'text-ink-600'}">${p.final_cartao ? '••••'+p.final_cartao : '—'}</td>
                 <td class="p-3 text-right font-bold tabular-nums">${fmtMoeda(p.valor, 2)}</td>
-                <td class="p-3 text-center tabular-nums whitespace-nowrap ${p.parcela_total?'':'text-ink-600'}">${nrParcelaLabel(p)}</td>
+                ${nrParcelaCelula(p)}
                 ${nrFaturaCelula(p)}
                 <td class="p-3 tabular-nums whitespace-nowrap">${p.data_compra ? fmtData(p.data_compra) : '<span class="text-ink-600">—</span>'}</td>
                 <td class="p-3 max-w-[220px] truncate" title="${escapeHtml(p.descricao||'')}">${escapeHtml(p.descricao||'—')}</td>
