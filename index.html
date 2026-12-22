@@ -11127,7 +11127,7 @@ function abrirSnorderNova(){
         <input id="sno-valor" type="text" inputmode="decimal" class="input input-brl mt-1 text-right tabular-nums font-bold" data-brl-decimals="2" value="0" oninput="snoRecalc()"></div>
       <div class="col-span-2"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Emissão <span class="text-ink-500">(opcional)</span></label><input id="sno-emissao" type="date" class="input mt-1"></div>
-      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Vencimento <span class="text-ink-500">(opcional)</span></label><input id="sno-vencimento" type="date" class="input mt-1"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Vencimento <span class="text-ink-500">(opcional)</span></label><input id="sno-vencimento" type="date" class="input mt-1" oninput="this.dataset.manual='1'; this.dataset.sugerido=''; snoAtualizarHintVenc('')"><div id="sno-venc-hint" class="text-[11px] text-purple-300 mt-1 hidden"></div></div>
       <div id="sno-painel" class="col-span-2 rounded-xl p-4 border border-ink-800 bg-white/5 text-sm"></div>
       <div id="sno-erro" class="col-span-2 text-xs text-red-400 hidden"></div>
     </div>
@@ -11160,10 +11160,40 @@ function snoTilesCats(){
       <div class="font-semibold text-sm">${c.nome}</div><div class="text-[11px] text-ink-400 tabular-nums">${sub}</div></button>`;
   }).join('');
 }
+function snoProximoDiaMes(dia){
+  const hoje = new Date();
+  let ano = hoje.getFullYear(), mes = hoje.getMonth(); // 0-based
+  if (hoje.getDate() >= dia){ mes += 1; if (mes > 11){ mes = 0; ano += 1; } }
+  return ano + '-' + String(mes + 1).padStart(2, '0') + '-' + String(dia).padStart(2, '0');
+}
+function snoAtualizarHintVenc(txt){
+  const h = document.getElementById('sno-venc-hint');
+  if (!h) return;
+  if (txt){ h.textContent = txt; h.classList.remove('hidden'); }
+  else { h.textContent = ''; h.classList.add('hidden'); }
+}
+function snoSugerirVencimentoPorCat(k){
+  const el = document.getElementById('sno-vencimento');
+  if (!el) return;
+  // Nunca sobrescreve um valor digitado manualmente pelo usuário
+  if (el.dataset.manual === '1' && el.value) return;
+  const dia = (k === 'frila' || k === 'producao') ? 20 : (k === 'cache' ? 10 : null);
+  if (dia){
+    el.value = snoProximoDiaMes(dia);
+    el.dataset.sugerido = '1';
+    el.dataset.manual = '';
+    snoAtualizarHintVenc('Sugerido pela categoria (próximo dia ' + dia + ') — editável');
+  } else if (el.dataset.sugerido === '1'){
+    el.value = '';
+    el.dataset.sugerido = '';
+    snoAtualizarHintVenc('');
+  }
+}
 function snoEscolherCat(k){
   const m = document.getElementById('modal-sno'); if (!m) return;
   m.dataset.cat = k;
   const t = document.getElementById('sno-cats'); if (t) t.innerHTML = snoTilesCats();
+  snoSugerirVencimentoPorCat(k);
   snoRecalc();
 }
 async function snoOrcMudou(){
@@ -12992,12 +13022,42 @@ async function definirFatAcessoUsuario(i, el){
 // ============================================================================
 // MÓDULO RECEBIMENTO DE NFs (PROTÓTIPO — somente leitura da planilha oficial)
 // ============================================================================
+const RECNF_COLS_DEF = [
+  { id:'snorder',    nome:'Snorder',            padrao:true },
+  { id:'fornecedor', nome:'Fornecedor',         padrao:true },
+  { id:'cnpj',       nome:'CNPJ',               padrao:false },
+  { id:'nf',         nome:'Nº NF',              padrao:true },
+  { id:'valor',      nome:'Valor',              padrao:true },
+  { id:'vencimento', nome:'Vencimento',         padrao:true },
+  { id:'emissao',    nome:'Emissão',            padrao:false },
+  { id:'job',        nome:'JOB',                padrao:true },
+  { id:'resp',       nome:'Retorno Resp.',      padrao:true },
+  { id:'status',     nome:'Status',             padrao:true },
+  { id:'recebida',   nome:'Recebida em',        padrao:false },
+  { id:'arquivo',    nome:'Arquivo',            padrao:true }
+];
+function recNfLerModo(){
+  try { const v = localStorage.getItem('snack_recnf_view_v1'); return (v === 'tabela' || v === 'cards') ? v : 'cards'; } catch(e){ return 'cards'; }
+}
+function recNfLerCols(){
+  try {
+    const raw = localStorage.getItem('snack_recnf_cols_v1');
+    if (raw){
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length) return arr.filter(id => RECNF_COLS_DEF.some(c => c.id === id));
+    }
+  } catch(e){}
+  return RECNF_COLS_DEF.filter(c => c.padrao).map(c => c.id);
+}
 STATE.recNf = {
   lista: [],
   carregado: false,
   carregando: false,
   erro: null,
   aba: 'pendente', // 'pendente' | 'aceita' | 'recusada' | 'todas'
+  modo: recNfLerModo(),
+  cols: recNfLerCols(),
+  colsAberto: false,
   busca: '',
   ano: '',
   retorno: '',
@@ -13047,6 +13107,20 @@ function recNfRetornoCat(ret){
   if (u.startsWith('REPROVADO')) return 'reprovado';
   if (u.startsWith('PENDENTE')) return 'pendente';
   return 'outro';
+}
+function recNfRetornoBadgeHtml(x, compacto){
+  const cat = recNfRetornoCat(x.retorno_resp_interno);
+  const nome = (x.responsavel_interno || '').trim();
+  const title = nome ? `Responsável: ${nome} · Retorno: ${x.retorno_resp_interno || 'N/A'}` : `Retorno: ${x.retorno_resp_interno || 'N/A'}`;
+  if (cat === 'aprovado') return `<span class="pill" title="${escapeHtml(title)}" style="background:#16A34A;color:#FFFFFF;font-weight:700">✓ ${compacto ? 'Aprovado' : 'Resp. Aprovou'}</span>`;
+  if (cat === 'reprovado') return `<span class="pill" title="${escapeHtml(title)}" style="background:#DC2626;color:#FFFFFF;font-weight:700">✕ ${compacto ? 'Reprovado' : 'Resp. Reprovou'}</span>`;
+  if (cat === 'pendente') return `<span class="pill" title="${escapeHtml(title)}" style="background:#F59E0B;color:#1F1300;font-weight:700">⏳ ${compacto ? 'Pendente' : 'Resp. Pendente'}</span>`;
+  return `<span class="pill" title="${escapeHtml(title)}" style="background:var(--surface-2);color:rgb(var(--ink-400));border:1px solid var(--border-2)">Resp. N/A</span>`;
+}
+function recNfSnorderBadgeHtml(x){
+  const sn = (x.snorder_numero || '').trim();
+  if (sn) return `<span class="pill font-mono" style="background:#5B2EFF22;color:#C4B5FD;border:1px solid #5B2EFF66;font-weight:700">${escapeHtml(sn)}</span>`;
+  return `<span class="pill" style="background:var(--surface-2);color:rgb(var(--ink-400));border:1px solid var(--border-2)">Snorder: Não informado</span>`;
 }
 function recNfAno(x){
   const s = String(x.recebida_em || x.data_emissao || x.recebida_em_raw || x.data_emissao_raw || '');
@@ -13127,6 +13201,31 @@ function recNfSetAba(aba){
   STATE.recNf.limite = 60;
   recNfRepintar();
 }
+function recNfSetModo(modo){
+  STATE.recNf.modo = modo === 'tabela' ? 'tabela' : 'cards';
+  STATE.recNf.colsAberto = false;
+  try { localStorage.setItem('snack_recnf_view_v1', STATE.recNf.modo); } catch(e){}
+  recNfRepintar();
+}
+function recNfToggleColsMenu(){
+  STATE.recNf.colsAberto = !STATE.recNf.colsAberto;
+  recNfRepintar();
+}
+function recNfToggleCol(id){
+  const s = STATE.recNf;
+  const cur = new Set(s.cols);
+  if (cur.has(id)){ if (cur.size <= 1) return; cur.delete(id); }
+  else cur.add(id);
+  s.cols = RECNF_COLS_DEF.map(c => c.id).filter(c => cur.has(c));
+  try { localStorage.setItem('snack_recnf_cols_v1', JSON.stringify(s.cols)); } catch(e){}
+  const miolo = document.getElementById('recnf-miolo');
+  if (miolo) miolo.innerHTML = renderRecebimentoNfsMiolo();
+}
+function recNfResetCols(){
+  STATE.recNf.cols = RECNF_COLS_DEF.filter(c => c.padrao).map(c => c.id);
+  try { localStorage.setItem('snack_recnf_cols_v1', JSON.stringify(STATE.recNf.cols)); } catch(e){}
+  recNfRepintar();
+}
 function recNfFiltrar(){
   const s = STATE.recNf;
   s.busca = document.getElementById('recnf-busca')?.value || '';
@@ -13163,7 +13262,7 @@ function renderRecebimentoNfs(){
       <div class="text-xs leading-relaxed">
         <span class="pill" style="background:#5B2EFF;color:#fff;font-weight:700;margin-right:6px">PROTÓTIPO</span>
         <b>Recebimento de NFs</b> — espelho somente leitura da planilha oficial (<span class="font-mono">RECEBIMENTO NFs OFICIAL</span>).
-        Decisões de <b>Aceitar / Recusar</b> ficam gravadas apenas neste protótipo (não alteram a planilha oficial nem as NFs da Snorder) e os e-mails ao fornecedor são exibidos apenas como <b>prévia</b> (nenhum e-mail é disparado automaticamente).
+        Decisões de <b>Aceitar / Recusar</b> e edições de vencimento ficam gravadas apenas neste protótipo (não alteram a planilha oficial nem as NFs da Snorder) e os e-mails ao fornecedor são exibidos apenas como <b>prévia</b> (nenhum e-mail é disparado automaticamente).
         ${s.ultimaImportacao ? `<span class="text-ink-400 ml-1">Última importação: ${recNfDataHoraBR(s.ultimaImportacao)}</span>` : ''}
       </div>
       <button class="btn btn-ghost text-xs" onclick="carregarRecebimentoNfs(true)" ${s.carregando?'disabled':''}>${s.carregando ? 'Carregando…' : '🔄 Recarregar dados'}</button>
@@ -13173,6 +13272,34 @@ function renderRecebimentoNfs(){
       <div>
         <h1 class="font-display font-bold text-2xl">Recebimento de NFs</h1>
         <div class="text-sm text-ink-400">Fila de conferência do Financeiro, base pesquisável de NFs aceitas, histórico de recusadas e prévia do e-mail ao fornecedor.</div>
+      </div>
+      <div class="flex items-center gap-2 relative">
+        <div class="inline-flex rounded-xl p-1 bg-white/5 border border-ink-800">
+          <button type="button" class="btn text-xs ${s.modo==='cards'?'btn-primary':'btn-ghost'}" style="padding:5px 11px;border:none" onclick="recNfSetModo('cards')">🗂️ Cards</button>
+          <button type="button" class="btn text-xs ${s.modo==='tabela'?'btn-primary':'btn-ghost'}" style="padding:5px 11px;border:none" onclick="recNfSetModo('tabela')">📋 Tabela</button>
+        </div>
+        ${s.modo === 'tabela' ? `
+          <button type="button" class="btn btn-ghost text-xs" style="padding:6px 11px" onclick="recNfToggleColsMenu()">⚙️ Colunas (${s.cols.length})</button>
+          ${s.colsAberto ? `
+            <div class="card p-3 absolute right-0 top-11 z-40 w-60 shadow-2xl border border-ink-700 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-ink-300">Colunas visíveis</span>
+                <button type="button" class="text-[11px] underline text-ink-400" onclick="recNfResetCols()">Padrão</button>
+              </div>
+              <div class="space-y-1.5 max-h-64 overflow-y-auto">
+                ${RECNF_COLS_DEF.map(c => `
+                  <label class="flex items-center gap-2 text-xs text-ink-200 cursor-pointer">
+                    <input type="checkbox" ${s.cols.includes(c.id)?'checked':''} onchange="recNfToggleCol('${c.id}')">
+                    <span>${escapeHtml(c.nome)}</span>
+                  </label>
+                `).join('')}
+              </div>
+              <div class="pt-1 border-t border-ink-800 text-right">
+                <button type="button" class="btn btn-ghost text-xs" style="padding:4px 10px" onclick="recNfToggleColsMenu()">Fechar</button>
+              </div>
+            </div>
+          ` : ''}
+        ` : ''}
       </div>
     </div>
 
@@ -13218,9 +13345,9 @@ function renderRecebimentoNfs(){
       </select>
       <select id="recnf-retorno" class="input" style="width:auto;min-width:170px" onchange="recNfFiltrar()">
         <option value="">Retorno resp.: todos</option>
-        <option value="aprovado" ${s.retorno==='aprovado'?'selected':''}>Resp. Aprovado</option>
+        <option value="aprovado" ${s.retorno==='aprovado'?'selected':''}>Resp. Aprovou</option>
         <option value="pendente" ${s.retorno==='pendente'?'selected':''}>Resp. Pendente</option>
-        <option value="reprovado" ${s.retorno==='reprovado'?'selected':''}>Resp. Reprovado</option>
+        <option value="reprovado" ${s.retorno==='reprovado'?'selected':''}>Resp. Reprovou</option>
         <option value="na" ${s.retorno==='na'?'selected':''}>Resp. N/A</option>
       </select>
       <select id="recnf-origem" class="input" style="width:auto;min-width:175px" onchange="recNfFiltrar()">
@@ -13254,20 +13381,67 @@ function renderRecebimentoNfsMiolo(){
     <div class="flex items-center justify-between text-xs text-ink-400 flex-wrap gap-2">
       <span>Mostrando <b class="text-white">${visiveis.length.toLocaleString('pt-BR')}</b> de <b class="text-white">${filtradas.length.toLocaleString('pt-BR')}</b> NFs · Soma do filtro: <b class="text-white tabular-nums">${recNfValorFmt(somaVis)}</b></span>
     </div>
-    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
-      ${visiveis.map(renderRecNfCard).join('')}
-    </div>
+    ${s.modo === 'tabela' ? renderRecNfTabela(visiveis) : `<div class="grid grid-cols-1 xl:grid-cols-2 gap-3">${visiveis.map(renderRecNfCard).join('')}</div>`}
     ${filtradas.length > visiveis.length ? `<div class="text-center pt-2"><button class="btn btn-ghost text-xs" onclick="recNfVerMais()">Carregar mais (${(filtradas.length - visiveis.length).toLocaleString('pt-BR')} restantes)</button></div>` : ''}
   `;
+}
+
+function renderRecNfTabela(lista){
+  const cols = STATE.recNf.cols || [];
+  const defs = RECNF_COLS_DEF.filter(c => cols.includes(c.id));
+  const cell = (x, id) => {
+    const st = x.status_proto;
+    const stLabel = st === 'aceita' ? 'Aceita' : st === 'recusada' ? 'Recusada' : 'Pendente';
+    const stClass = st === 'aceita' ? 'pill-green' : st === 'recusada' ? 'pill-red' : 'pill-yellow';
+    if (id === 'snorder') return `<td class="px-3 py-2 whitespace-nowrap">${recNfSnorderBadgeHtml(x)}</td>`;
+    if (id === 'fornecedor'){
+      const forn = x.razao_social || x.nome_remetente || '—';
+      return `<td class="px-3 py-2 max-w-[240px]"><div class="font-semibold text-xs truncate" title="${escapeHtml(forn)}">${escapeHtml(forn)}</div>${x.talento ? `<div class="text-[11px] text-ink-400 truncate">${escapeHtml(x.talento)}</div>` : ''}</td>`;
+    }
+    if (id === 'cnpj') return `<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">${escapeHtml(recNfCnpjFmt(x.cnpj))}</td>`;
+    if (id === 'nf') return `<td class="px-3 py-2 font-mono text-xs whitespace-nowrap">${escapeHtml(x.numero_nf || '—')}</td>`;
+    if (id === 'valor') return `<td class="px-3 py-2 font-semibold text-xs tabular-nums text-right whitespace-nowrap">${recNfValorFmt(x.valor, x.valor_raw)}</td>`;
+    if (id === 'vencimento') return `<td class="px-3 py-2 text-xs tabular-nums whitespace-nowrap"><span>${escapeHtml(recNfDataBR(x.data_vencimento, x.data_vencimento_raw))}</span> <button type="button" class="text-ink-400 hover:text-white ml-1" title="Editar vencimento (protótipo)" onclick="abrirRecNfEditarVenc('${x.id}')">✏️</button></td>`;
+    if (id === 'emissao') return `<td class="px-3 py-2 text-xs tabular-nums whitespace-nowrap">${escapeHtml(recNfDataBR(x.data_emissao, x.data_emissao_raw))}</td>`;
+    if (id === 'job') return `<td class="px-3 py-2 text-xs whitespace-nowrap">${escapeHtml(x.job || '—')}</td>`;
+    if (id === 'resp') return `<td class="px-3 py-2 whitespace-nowrap">${recNfRetornoBadgeHtml(x, true)}${x.responsavel_interno ? `<div class="text-[10px] text-ink-400 truncate max-w-[140px] mt-0.5">${escapeHtml(x.responsavel_interno)}</div>` : ''}</td>`;
+    if (id === 'status') return `<td class="px-3 py-2 whitespace-nowrap"><span class="pill ${stClass}">${stLabel}</span>${x.decisao_origem==='prototipo'?' <span class="text-[10px] text-purple-300">proto</span>':''}</td>`;
+    if (id === 'recebida') return `<td class="px-3 py-2 text-[11px] text-ink-400 tabular-nums whitespace-nowrap">${escapeHtml(recNfDataHoraBR(x.recebida_em, x.recebida_em_raw))}</td>`;
+    if (id === 'arquivo') return `<td class="px-3 py-2 whitespace-nowrap">${x.arquivo_url ? `<a class="underline text-xs text-purple-300" href="${escapeHtml(x.arquivo_url)}" target="_blank" rel="noopener noreferrer">Drive</a>` : '<span class="text-xs text-ink-500">—</span>'}</td>`;
+    return '<td></td>';
+  };
+  return `<div class="card overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead>
+        <tr class="border-b border-ink-800 text-[10px] uppercase tracking-wider text-ink-400">
+          ${defs.map(c => `<th class="px-3 py-2.5 font-semibold whitespace-nowrap ${c.id==='valor'?'text-right':''}">${escapeHtml(c.nome)}</th>`).join('')}
+          <th class="px-3 py-2.5 font-semibold whitespace-nowrap text-right">Ações</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-ink-800/70">
+        ${lista.map(x => `<tr class="hover:bg-white/5 transition">
+          ${defs.map(c => cell(x, c.id)).join('')}
+          <td class="px-3 py-2 whitespace-nowrap text-right">
+            <div class="inline-flex items-center gap-1">
+              ${x.status_proto === 'pendente' ? `
+                <button class="btn text-[11px]" style="padding:4px 9px;background:#16A34A;color:#fff" onclick="abrirRecNfDecisao('${x.id}','aceita')">Aceitar</button>
+                <button class="btn btn-ghost text-[11px] text-red-400" style="padding:4px 9px" onclick="abrirRecNfDecisao('${x.id}','recusada')">Recusar</button>
+              ` : `
+                <button class="btn btn-ghost text-[11px]" style="padding:4px 9px" title="Prévia do e-mail" onclick="abrirRecNfEmailModal('${x.id}')">✉️</button>
+                <button class="btn btn-ghost text-[11px] text-ink-400" style="padding:4px 8px" title="Voltar p/ pendente" onclick="recNfVoltarPendente('${x.id}')">↩️</button>
+              `}
+            </div>
+          </td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>`;
 }
 
 function renderRecNfCard(x){
   const st = x.status_proto;
   const stLabel = st === 'aceita' ? 'Aceita' : st === 'recusada' ? 'Recusada' : 'Pendente';
   const stClass = st === 'aceita' ? 'pill-green' : st === 'recusada' ? 'pill-red' : 'pill-yellow';
-  const retCat = recNfRetornoCat(x.retorno_resp_interno);
-  const retLabel = retCat === 'aprovado' ? 'Resp: Aprovado' : retCat === 'reprovado' ? 'Resp: Reprovado' : retCat === 'pendente' ? 'Resp: Pendente' : 'Resp: N/A';
-  const retClass = retCat === 'aprovado' ? 'pill-green' : retCat === 'reprovado' ? 'pill-red' : retCat === 'pendente' ? 'pill-yellow' : '';
   const forn = x.razao_social || x.nome_remetente || 'Fornecedor não informado';
   const nota = x.decisao_nota || x.motivo_planilha || '';
   const borda = st === 'aceita' ? '#22C55E' : st === 'recusada' ? '#EF4444' : '#EAB308';
@@ -13275,13 +13449,12 @@ function renderRecNfCard(x){
   return `<div class="card p-4 flex flex-col gap-2.5" style="border-left:4px solid ${borda}">
     <div class="flex items-start justify-between gap-2 flex-wrap">
       <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="font-mono text-xs text-ink-400">#${escapeHtml(x.origem_id || '')}</span>
+        ${recNfSnorderBadgeHtml(x)}
         ${x.numero_nf ? `<span class="font-mono text-xs font-semibold">NF ${escapeHtml(x.numero_nf)}</span>` : ''}
-        ${x.snorder_numero ? `<span class="pill" style="background:#5B2EFF22;color:#C4B5FD;border:1px solid #5B2EFF55">${escapeHtml(x.snorder_numero)}</span>` : ''}
         ${x.job ? `<span class="text-xs text-ink-400">JOB ${escapeHtml(x.job)}</span>` : ''}
       </div>
       <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="pill ${retClass}" style="${!retClass?'background:var(--surface-2);color:rgb(var(--ink-300))':''}">${retLabel}</span>
+        ${recNfRetornoBadgeHtml(x, false)}
         <span class="pill ${stClass}">${stLabel}</span>
         ${x.aceito_planilha && x.aceito_planilha.toUpperCase() === 'RISCO SACADO' ? '<span class="pill" style="background:#0EA5E922;color:#7DD3FC;border:1px solid #0EA5E955">Risco Sacado</span>' : ''}
         ${x.decisao_origem === 'prototipo' ? '<span class="pill" style="background:#5B2EFF22;color:#C4B5FD;border:1px solid #5B2EFF55">Protótipo</span>' : ''}
@@ -13300,11 +13473,11 @@ function renderRecNfCard(x){
       <div class="font-display font-bold text-lg tabular-nums whitespace-nowrap">${recNfValorFmt(x.valor, x.valor_raw)}</div>
     </div>
 
-    <div class="text-[11px] text-ink-400 flex flex-wrap gap-x-3 gap-y-1">
+    <div class="text-[11px] text-ink-400 flex flex-wrap gap-x-3 gap-y-1 items-center">
       <span>Emissão: <b class="tabular-nums text-ink-200">${escapeHtml(recNfDataBR(x.data_emissao, x.data_emissao_raw))}</b></span>
-      <span>Vencimento: <b class="tabular-nums text-ink-200">${escapeHtml(recNfDataBR(x.data_vencimento, x.data_vencimento_raw))}</b></span>
+      <span>Vencimento: <b class="tabular-nums text-ink-200">${escapeHtml(recNfDataBR(x.data_vencimento, x.data_vencimento_raw))}</b> <button type="button" class="underline text-purple-300 hover:text-white ml-0.5" title="Editar data de vencimento (protótipo)" onclick="abrirRecNfEditarVenc('${x.id}')">editar</button></span>
       <span>Recebida: <span class="tabular-nums">${escapeHtml(recNfDataHoraBR(x.recebida_em, x.recebida_em_raw))}</span></span>
-      ${x.responsavel_interno ? `<span>Resp.: ${escapeHtml(x.responsavel_interno)}</span>` : ''}
+      ${x.responsavel_interno ? `<span>Resp.: <b class="text-ink-200">${escapeHtml(x.responsavel_interno)}</b></span>` : ''}
     </div>
 
     ${nota ? `<div class="rounded-lg px-3 py-2 bg-white/5 text-xs text-ink-300"><span class="text-ink-400 font-semibold">Nota / Motivo:</span> ${escapeHtml(nota)}</div>` : ''}
@@ -13323,6 +13496,60 @@ function renderRecNfCard(x){
   </div>`;
 }
 
+function abrirRecNfEditarVenc(id){
+  const x = (STATE.recNf.lista||[]).find(y => y.id === id);
+  if (!x) return;
+  const old = document.getElementById('modal-recnf-venc'); if (old) old.remove();
+  const div = document.createElement('div');
+  div.id = 'modal-recnf-venc';
+  div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.innerHTML = `<div class="card w-full max-w-md" onclick="event.stopPropagation()">
+    <div class="p-5 border-b border-ink-800 flex items-start justify-between gap-3">
+      <div>
+        <h3 class="font-bold text-lg">Editar Data de Vencimento</h3>
+        <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.razao_social || x.nome_remetente || '')} · NF ${escapeHtml(x.numero_nf || '—')}</div>
+      </div>
+      <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById('modal-recnf-venc').remove()">×</button>
+    </div>
+    <div class="p-5 space-y-3">
+      <div class="text-xs rounded-lg p-2.5 bg-purple-500/10 border border-purple-500/30 text-purple-200">
+        <b>Protótipo:</b> a nova data fica salva só na tabela do protótipo e já aparece na prévia do e-mail de aceite.
+      </div>
+      <div>
+        <label class="text-xs text-ink-400">Data de Vencimento</label>
+        <input id="recnf-venc-input" type="date" class="input mt-1" value="${escapeHtml(x.data_vencimento || '')}">
+      </div>
+      <div id="recnf-venc-erro" class="text-xs text-red-400 hidden"></div>
+    </div>
+    <div class="p-5 border-t border-ink-800 flex items-center justify-end gap-3">
+      <button class="btn btn-ghost" onclick="document.getElementById('modal-recnf-venc').remove()">Cancelar</button>
+      <button id="recnf-venc-ok" class="btn btn-primary" onclick="confirmarRecNfVenc('${x.id}')">Salvar vencimento</button>
+    </div>
+  </div>`;
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  document.body.appendChild(div);
+  setTimeout(() => document.getElementById('recnf-venc-input')?.focus(), 50);
+}
+
+async function confirmarRecNfVenc(id){
+  const val = (document.getElementById('recnf-venc-input')?.value || '').trim();
+  const errEl = document.getElementById('recnf-venc-erro');
+  const btn = document.getElementById('recnf-venc-ok');
+  if (btn){ btn.disabled = true; btn.textContent = 'Salvando…'; }
+  try {
+    const r = await sb.rpc('nf_recebimento_proto_definir_vencimento', { p_id: id, p_data_vencimento: val || null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo) STATE.recNf.lista = (STATE.recNf.lista||[]).map(y => y.id === novo.id ? novo : y);
+    document.getElementById('modal-recnf-venc')?.remove();
+    recNfRepintar();
+  } catch(e){
+    console.error(e);
+    if (errEl){ errEl.textContent = e?.message || String(e); errEl.classList.remove('hidden'); }
+    if (btn){ btn.disabled = false; btn.textContent = 'Salvar vencimento'; }
+  }
+}
+
 function abrirRecNfDecisao(id, acao){
   const x = (STATE.recNf.lista||[]).find(y => y.id === id);
   if (!x) return;
@@ -13334,8 +13561,8 @@ function abrirRecNfDecisao(id, acao){
   div.innerHTML = `<div class="card w-full max-w-lg" onclick="event.stopPropagation()">
     <div class="p-5 border-b border-ink-800 flex items-start justify-between gap-3">
       <div>
-        <h3 class="font-bold text-lg">${aceitando ? 'Aceitar NF' : 'Recusar NF'} #${escapeHtml(x.origem_id || '')}</h3>
-        <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.razao_social || x.nome_remetente || '')} · ${recNfValorFmt(x.valor, x.valor_raw)} · NF ${escapeHtml(x.numero_nf || '—')}</div>
+        <h3 class="font-bold text-lg">${aceitando ? 'Confirmar aceite da NF?' : 'Recusar NF'}</h3>
+        <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.razao_social || x.nome_remetente || '')} · ${recNfValorFmt(x.valor, x.valor_raw)} · NF ${escapeHtml(x.numero_nf || '—')} · Venc. ${escapeHtml(recNfDataBR(x.data_vencimento, x.data_vencimento_raw))}</div>
       </div>
       <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById('modal-recnf-dec').remove()">×</button>
     </div>
@@ -13343,10 +13570,14 @@ function abrirRecNfDecisao(id, acao){
       <div class="text-xs rounded-lg p-2.5 bg-purple-500/10 border border-purple-500/30 text-purple-200">
         <b>Protótipo:</b> esta ação salva apenas na base do protótipo (não altera a planilha oficial nem envia e-mail automático ao fornecedor).
       </div>
-      <div>
-        <label class="text-xs text-ink-400">${aceitando ? 'Nota do Financeiro (opcional — aparece na prévia do e-mail)' : 'Motivo da recusa * (aparece na prévia do e-mail ao fornecedor)'}</label>
-        <textarea id="recnf-dec-nota" rows="4" class="input mt-1" placeholder="${aceitando ? 'Ex.: NF conferida e programada para pagamento no vencimento.' : 'Ex.: Valor divergente do aprovado / CNPJ incorreto / favor reemitir com dados corretos.'}">${escapeHtml(x.decisao_nota || x.motivo_planilha || '')}</textarea>
-      </div>
+      ${aceitando ? `
+        <div class="text-sm text-ink-200">A NF será movida para <b>Base Aceitas</b> e a <b>prévia do e-mail de aprovação</b> será aberta em seguida.</div>
+      ` : `
+        <div>
+          <label class="text-xs text-ink-400">Motivo da recusa * (aparece na prévia do e-mail ao fornecedor)</label>
+          <textarea id="recnf-dec-nota" rows="4" class="input mt-1" placeholder="Ex.: Valor divergente do aprovado / CNPJ incorreto / favor reemitir com dados corretos.">${escapeHtml(x.decisao_nota || x.motivo_planilha || '')}</textarea>
+        </div>
+      `}
       <label class="flex items-center gap-2 text-xs text-ink-300 cursor-pointer">
         <input id="recnf-dec-abrir-email" type="checkbox" checked>
         Abrir a prévia do e-mail ao fornecedor logo após confirmar
@@ -13360,11 +13591,11 @@ function abrirRecNfDecisao(id, acao){
   </div>`;
   div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
   document.body.appendChild(div);
-  setTimeout(() => document.getElementById('recnf-dec-nota')?.focus(), 50);
+  if (!aceitando) setTimeout(() => document.getElementById('recnf-dec-nota')?.focus(), 50);
 }
 
 async function confirmarRecNfDecisao(id, acao){
-  const nota = (document.getElementById('recnf-dec-nota')?.value || '').trim();
+  const nota = acao === 'aceita' ? '' : (document.getElementById('recnf-dec-nota')?.value || '').trim();
   const abrirEmail = !!document.getElementById('recnf-dec-abrir-email')?.checked;
   const errEl = document.getElementById('recnf-dec-erro');
   if (acao === 'recusada' && !nota){
@@ -13410,74 +13641,174 @@ async function recNfVoltarPendente(id){
 function recNfMontarEmail(x){
   const aceita = x.status_proto === 'aceita';
   const forn = x.razao_social || x.nome_remetente || 'Fornecedor';
-  const nf = x.numero_nf ? ('NF ' + x.numero_nf) : ('protocolo #' + (x.origem_id || ''));
+  const numNf = (x.numero_nf || '').trim() || '—';
+  const snorder = (x.snorder_numero || '').trim() || 'Não informado';
+  const job = (x.job || '').trim() || '—';
+  const resp = (x.responsavel_interno || '').trim() || '—';
   const val = recNfValorFmt(x.valor, x.valor_raw);
   const venc = recNfDataBR(x.data_vencimento, x.data_vencimento_raw);
   const emis = recNfDataBR(x.data_emissao, x.data_emissao_raw);
   const nota = (x.decisao_nota || x.motivo_planilha || '').trim();
-  const ref = x.snorder_numero ? ('Snorder ' + x.snorder_numero + (x.job ? ' · JOB ' + x.job : '')) : (x.job ? ('JOB ' + x.job) : '—');
+  const logoPretoSrc = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(SNO_LOGO_SVG.replace('<svg ', '<svg width="1438.5" height="352" '));
 
-  const assunto = aceita
-    ? `[Snack] Nota Fiscal aceita — ${nf} (${val})`
-    : `[Snack] Ação necessária: Nota Fiscal recusada — ${nf} (${val})`;
+  if (aceita){
+    const assunto = `NF nº ${numNf} aprovada — Vencimento ${venc} | Snack`;
+    const texto = [
+      `Olá, ${forn}!`,
+      '',
+      'Sua Nota Fiscal foi conferida e aprovada pelo time Financeiro da Snack.',
+      '',
+      `• Valor aprovado: ${val}`,
+      `• Previsão de pagamento: ${venc}`,
+      `• Fornecedor: ${forn}`,
+      `• CNPJ: ${recNfCnpjFmt(x.cnpj)}`,
+      `• Nº da NF: ${numNf}`,
+      `• Snorder: ${snorder}`,
+      `• Nº do JOB: ${job}`,
+      `• Responsável na Snack: ${resp}`,
+      '',
+      'O pagamento será efetuado na data de vencimento acima, conforme os dados bancários/Pix informados na NF. Em caso de dúvidas, escreva para financeiro@redesnack.com.br através do e-mail de formalização enviado.',
+      '',
+      'Financeiro — SNACK Rede de Canais'
+    ].join('\n');
 
+    const html = `<div style="font-family:'Nunito','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:#F4F3F8;padding:20px;border-radius:14px;color:#18181B">
+      <div style="max-width:620px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E4E4E7">
+        <div style="background:#18181B;border-bottom:5px solid #FFD400;padding:20px 26px">
+          <table style="width:100%;border-collapse:collapse">
+            <tr>
+              <td style="vertical-align:middle">
+                <div style="background:#FFFFFF;border-radius:10px;padding:6px 12px;display:inline-block">
+                  <img src="${logoPretoSrc}" alt="SNACK" style="height:25px;width:auto;display:block" />
+                </div>
+              </td>
+              <td style="text-align:right;vertical-align:middle">
+                <span style="background:#16A34A;color:#FFFFFF;font-size:11.5px;font-weight:800;letter-spacing:0.7px;text-transform:uppercase;padding:7px 14px;border-radius:999px;display:inline-block">✓ NF APROVADA</span>
+              </td>
+            </tr>
+          </table>
+        </div>
+        <div style="padding:24px 26px 22px 26px">
+          <div style="font-size:18px;font-weight:800;color:#18181B;margin-bottom:5px">Olá, ${escapeHtml(forn)}!</div>
+          <div style="font-size:13.5px;color:#3F3F46;line-height:1.48;margin-bottom:18px">
+            Sua Nota Fiscal foi conferida e <strong style="color:#15803D;font-weight:800">aprovada</strong> pelo time Financeiro da Snack.
+          </div>
+          <table style="width:100%;border-collapse:separate;border-spacing:0;margin-bottom:18px">
+            <tr>
+              <td style="width:48.5%;vertical-align:top">
+                <div style="border-radius:12px;padding:14px 18px;background:#F5F3FF;border:1.5px solid #DDD6FE">
+                  <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:5px;color:#6D28D9">Valor aprovado</div>
+                  <div style="font-size:22px;font-weight:900;color:#18181B;letter-spacing:-0.3px">${escapeHtml(val)}</div>
+                </div>
+              </td>
+              <td style="width:3%"></td>
+              <td style="width:48.5%;vertical-align:top">
+                <div style="border-radius:12px;padding:14px 18px;background:#FFFBEB;border:1.5px solid #FDE68A">
+                  <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:5px;color:#92400E">Previsão de pagamento</div>
+                  <div style="font-size:22px;font-weight:900;color:#18181B;letter-spacing:-0.3px">${escapeHtml(venc)}</div>
+                </div>
+              </td>
+            </tr>
+          </table>
+          <div style="background:#FAFAFA;border:1px solid #E4E4E7;border-radius:12px;padding:14px 18px;margin-bottom:16px">
+            <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.7px;color:#7C3AED;margin-bottom:8px">Resumo da Nota Fiscal</div>
+            <table style="width:100%;border-collapse:collapse">
+              <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600;width:42%">Fornecedor</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(forn)}</td></tr>
+              <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">CNPJ</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(recNfCnpjFmt(x.cnpj))}</td></tr>
+              <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Nº da NF</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(numNf)}</td></tr>
+              <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Snorder</td><td style="padding:7px 0;font-size:13px;text-align:right"><span style="background:#EDE9FE;color:#5B21B6;font-weight:800;padding:2px 9px;border-radius:6px;font-size:12.5px">${escapeHtml(snorder)}</span></td></tr>
+              <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Nº do JOB</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(job)}</td></tr>
+              <tr><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Responsável na Snack</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(resp)}</td></tr>
+            </table>
+          </div>
+          <div style="background:#F4F4F5;border-left:4px solid #7C3AED;border-radius:0 10px 10px 0;padding:12px 15px;font-size:12.2px;color:#3F3F46;line-height:1.48">
+            O pagamento será efetuado na data de vencimento acima, conforme os dados bancários/Pix informados na NF. Em caso de dúvidas, escreva para <a href="mailto:financeiro@redesnack.com.br" style="color:#6D28D9;font-weight:700;text-decoration:none">financeiro@redesnack.com.br</a> através do e-mail de formalização enviado.
+          </div>
+        </div>
+        <div style="background:#FAFAFA;border-top:1px solid #E4E4E7;padding:14px 26px">
+          <table style="width:100%;border-collapse:collapse">
+            <tr>
+              <td style="vertical-align:middle">
+                <div style="font-size:12.5px;font-weight:800;color:#18181B">Financeiro — SNACK Rede de Canais</div>
+                <div style="font-size:11px;color:#71717A">E-mail automático de confirmação de aceite de NF</div>
+              </td>
+              <td style="text-align:right;vertical-align:middle;white-space:nowrap">
+                <span style="width:9px;height:9px;border-radius:9px;display:inline-block;margin-left:4px;background:#FFD400"></span>
+                <span style="width:9px;height:9px;border-radius:9px;display:inline-block;margin-left:4px;background:#7C3AED"></span>
+                <span style="width:9px;height:9px;border-radius:9px;display:inline-block;margin-left:4px;background:#16A34A"></span>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </div>
+    </div>`;
+    return { assunto, texto, html, para: x.email_remetente || '' };
+  }
+
+  // Recusa: mantém motivo obrigatório + identidade Snack
+  const assunto = `[Snack] Ação necessária: Nota Fiscal recusada — NF ${numNf} (${val})`;
   const texto = [
     `Olá, ${forn}!`,
     '',
-    aceita
-      ? `Sua Nota Fiscal (${nf}) foi conferida e ACEITA pelo Financeiro da Snack.`
-      : `Sua Nota Fiscal (${nf}) foi RECUSADA na conferência do Financeiro da Snack e precisa de ajuste.`,
+    `Sua Nota Fiscal (NF ${numNf}) foi RECUSADA na conferência do Financeiro da Snack e precisa de ajuste.`,
     '',
-    `• Número da NF: ${x.numero_nf || '—'}`,
+    `• Número da NF: ${numNf}`,
     `• Valor: ${val}`,
     `• CNPJ: ${recNfCnpjFmt(x.cnpj)}`,
-    `• Referência: ${ref}`,
+    `• Snorder: ${snorder}`,
+    `• Nº do JOB: ${job}`,
     `• Emissão: ${emis} | Vencimento: ${venc}`,
-    nota ? ('\n' + (aceita ? 'Observação do Financeiro: ' : 'Motivo da recusa: ') + nota) : '',
+    nota ? ('\nMotivo da recusa: ' + nota) : '',
     '',
-    aceita
-      ? 'O pagamento seguirá conforme a data de vencimento combinada.'
-      : 'Por favor, verifique o motivo acima e reenvie a nota corrigida pelo portal oficial de pagamento da Snack (pagamento.redesnack.com.br).',
+    'Por favor, verifique o motivo acima e reenvie a nota corrigida pelo portal oficial de pagamento da Snack (pagamento.redesnack.com.br).',
     '',
     'Dúvidas: financeiro@redesnack.com.br',
-    'Equipe Financeiro · Snack'
+    'Financeiro — SNACK Rede de Canais'
   ].filter((l, i, arr) => !(l === '' && arr[i-1] === '')).join('\n');
 
-  const badgeBg = aceita ? '#DCFCE7' : '#FEE2E2';
-  const badgeFg = aceita ? '#166534' : '#991B1B';
-  const badgeTxt = aceita ? '✓ NOTA FISCAL ACEITA' : '✕ NOTA FISCAL RECUSADA';
-
-  const html = `<div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F4F2FA;padding:24px;border-radius:14px;color:#18181B">
-    <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB;box-shadow:0 8px 24px rgba(17,24,39,0.08)">
-      <div style="background:linear-gradient(135deg,#5B2EFF 0%,#3B14A8 100%);padding:24px 28px;display:flex;align-items:center;justify-content:space-between">
-        <img src="${SOW_LOGO_BRANCO_SRC}" alt="Snack" width="124" height="30" style="display:block;height:30px;width:auto">
-        <span style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#FDE047;text-transform:uppercase">Financeiro</span>
-      </div>
-      <div style="padding:26px 28px">
-        <div style="display:inline-block;background:${badgeBg};color:${badgeFg};font-size:11px;font-weight:700;letter-spacing:.06em;padding:5px 12px;border-radius:999px;margin-bottom:14px">${badgeTxt}</div>
-        <h2 style="margin:0 0 8px;font-size:19px;line-height:1.3;color:#111827">Olá, ${escapeHtml(forn)}!</h2>
-        <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#374151">
-          ${aceita
-            ? 'Sua Nota Fiscal foi conferida e <b>aceita</b> pelo time Financeiro da Snack. O pagamento seguirá conforme o vencimento informado.'
-            : 'Sua Nota Fiscal foi <b>recusada</b> na conferência do Financeiro da Snack. Confira o motivo abaixo e reenvie o documento corrigido pelo portal oficial.'}
-        </p>
-        <table style="width:100%;border-collapse:collapse;background:#FAF9FE;border:1px solid #EDE9FE;border-radius:10px;font-size:13px;margin-bottom:16px">
-          <tr><td style="padding:9px 14px;color:#6B7280;width:38%">Número da NF</td><td style="padding:9px 14px;font-weight:600;color:#111827">${escapeHtml(x.numero_nf || '—')}</td></tr>
-          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Valor</td><td style="padding:9px 14px;font-weight:700;color:#111827">${escapeHtml(val)}</td></tr>
-          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">CNPJ</td><td style="padding:9px 14px;font-family:monospace;color:#111827">${escapeHtml(recNfCnpjFmt(x.cnpj))}</td></tr>
-          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Referência</td><td style="padding:9px 14px;color:#111827">${escapeHtml(ref)}</td></tr>
-          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Emissão · Vencimento</td><td style="padding:9px 14px;color:#111827">${escapeHtml(emis)} · ${escapeHtml(venc)}</td></tr>
+  const html = `<div style="font-family:'Nunito','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:#F4F3F8;padding:20px;border-radius:14px;color:#18181B">
+    <div style="max-width:620px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E4E4E7">
+      <div style="background:#18181B;border-bottom:5px solid #FFD400;padding:20px 26px">
+        <table style="width:100%;border-collapse:collapse">
+          <tr>
+            <td style="vertical-align:middle">
+              <div style="background:#FFFFFF;border-radius:10px;padding:6px 12px;display:inline-block">
+                <img src="${logoPretoSrc}" alt="SNACK" style="height:25px;width:auto;display:block" />
+              </div>
+            </td>
+            <td style="text-align:right;vertical-align:middle">
+              <span style="background:#DC2626;color:#FFFFFF;font-size:11.5px;font-weight:800;letter-spacing:0.7px;text-transform:uppercase;padding:7px 14px;border-radius:999px;display:inline-block">✕ NF RECUSADA</span>
+            </td>
+          </tr>
         </table>
-        ${nota ? `<div style="background:${aceita?'#F0FDF4':'#FEF2F2'};border-left:4px solid ${aceita?'#16A34A':'#EF4444'};padding:12px 14px;border-radius:8px;margin-bottom:18px;font-size:13px;color:#1F2937">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${aceita?'#15803D':'#B91C1C'};margin-bottom:4px">${aceita ? 'Observação do Financeiro' : 'Motivo da recusa'}</div>
+      </div>
+      <div style="padding:24px 26px 22px 26px">
+        <div style="font-size:18px;font-weight:800;color:#18181B;margin-bottom:5px">Olá, ${escapeHtml(forn)}!</div>
+        <div style="font-size:13.5px;color:#3F3F46;line-height:1.48;margin-bottom:18px">
+          Sua Nota Fiscal foi <strong style="color:#DC2626;font-weight:800">recusada</strong> na conferência do Financeiro da Snack. Confira o motivo abaixo e reenvie o documento corrigido pelo portal oficial.
+        </div>
+        ${nota ? `<div style="background:#FEF2F2;border-left:4px solid #DC2626;padding:12px 15px;border-radius:0 10px 10px 0;margin-bottom:16px;font-size:13px;color:#1F2937">
+          <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;color:#B91C1C;margin-bottom:4px">Motivo da recusa</div>
           <div style="white-space:pre-line">${escapeHtml(nota)}</div>
         </div>` : ''}
-        ${!aceita ? '<p style="margin:0 0 14px;font-size:13px;color:#374151">Reenvio pelo portal oficial: <a href="https://pagamento.redesnack.com.br" style="color:#5B2EFF;font-weight:600">pagamento.redesnack.com.br</a></p>' : ''}
-        <p style="margin:0;font-size:12px;color:#6B7280">Em caso de dúvidas, responda para <a href="mailto:financeiro@redesnack.com.br" style="color:#5B2EFF">financeiro@redesnack.com.br</a>.</p>
+        <div style="background:#FAFAFA;border:1px solid #E4E4E7;border-radius:12px;padding:14px 18px;margin-bottom:16px">
+          <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.7px;color:#7C3AED;margin-bottom:8px">Resumo da Nota Fiscal</div>
+          <table style="width:100%;border-collapse:collapse">
+            <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600;width:42%">Fornecedor</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(forn)}</td></tr>
+            <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">CNPJ</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(recNfCnpjFmt(x.cnpj))}</td></tr>
+            <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Nº da NF</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(numNf)}</td></tr>
+            <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Valor</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(val)}</td></tr>
+            <tr style="border-bottom:1px solid #ECECF0"><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Snorder</td><td style="padding:7px 0;font-size:13px;text-align:right"><span style="background:#EDE9FE;color:#5B21B6;font-weight:800;padding:2px 9px;border-radius:6px;font-size:12.5px">${escapeHtml(snorder)}</span></td></tr>
+            <tr><td style="padding:7px 0;font-size:13px;color:#71717A;font-weight:600">Nº do JOB</td><td style="padding:7px 0;font-size:13px;color:#18181B;font-weight:700;text-align:right">${escapeHtml(job)}</td></tr>
+          </table>
+        </div>
+        <div style="background:#F4F4F5;border-left:4px solid #7C3AED;border-radius:0 10px 10px 0;padding:12px 15px;font-size:12.2px;color:#3F3F46;line-height:1.48">
+          Reenvie a NF corrigida pelo portal <a href="https://pagamento.redesnack.com.br" style="color:#6D28D9;font-weight:700;text-decoration:none">pagamento.redesnack.com.br</a>. Dúvidas: <a href="mailto:financeiro@redesnack.com.br" style="color:#6D28D9;font-weight:700;text-decoration:none">financeiro@redesnack.com.br</a>.
+        </div>
       </div>
-      <div style="background:#FAF9FE;border-top:1px solid #EDE9FE;padding:14px 28px;display:flex;align-items:center;justify-content:space-between">
-        <img src="${SOW_LOGO_ROXO_SRC}" alt="Snack" width="76" height="19" style="display:block;height:19px;width:auto">
-        <span style="font-size:11px;color:#6B7280">Rede Snack · Financeiro</span>
+      <div style="background:#FAFAFA;border-top:1px solid #E4E4E7;padding:14px 26px">
+        <div style="font-size:12.5px;font-weight:800;color:#18181B">Financeiro — SNACK Rede de Canais</div>
+        <div style="font-size:11px;color:#71717A">E-mail de notificação de recusa de NF</div>
       </div>
     </div>
   </div>`;
@@ -13508,6 +13839,7 @@ function abrirRecNfEmailModal(id){
     </div>
     <div class="p-5 space-y-3">
       <div class="text-xs text-ink-300 space-y-1 bg-white/5 rounded-lg p-3">
+        <div><span class="text-ink-400">De:</span> <span class="font-mono">financeiro@redesnack.com.br</span></div>
         <div><span class="text-ink-400">Para:</span> <span class="font-mono">${escapeHtml(em.para || '(e-mail do remetente não informado na planilha)')}</span></div>
         <div><span class="text-ink-400">Assunto:</span> <b>${escapeHtml(em.assunto)}</b></div>
       </div>
@@ -13539,7 +13871,6 @@ async function recNfCopiarEmail(tipo){
     prompt('Copie o conteúdo abaixo:', val);
   }
 }
-
 </script>
 </body>
 </html>
