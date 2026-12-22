@@ -11003,12 +11003,14 @@ function snoCardLista(x){
     ${pendente ? `<div class="text-[11px] text-yellow-300">Pedido de aprovação de estouro: ainda não desconta do saldo e não gera PDF. Saldo da categoria quando foi pedido: ${snoFmt(x.saldo_antes, x.pais)}.</div>` : ''}
     ${!pendente && x.estouro_aprovado_por ? `<div class="text-[11px] text-yellow-300">Estouro de ${snoFmt(x.estouro_excedente, x.pais)} aprovado por ${escapeHtml(x.estouro_aprovado_nome||x.estouro_aprovado_por)} em ${snoDataHora(x.estouro_aprovado_em, x.pais)}</div>` : ''}
     ${x.observacoes ? `<div class="text-xs text-ink-400 whitespace-pre-line">${escapeHtml(x.observacoes)}</div>` : ''}
+    <div class="text-[11px] text-ink-400">Emissão: <span class="tabular-nums">${snoDataBR(x.data_emissao)}</span> · Vencimento: <span class="tabular-nums">${snoDataBR(x.data_vencimento)}</span></div>
     <div class="text-[11px] text-ink-500">criada por ${escapeHtml(x.criado_por_nome||'')} em ${snoDataHora(x.criado_em, x.pais)}</div>
     ${cancelada ? `<div class="text-[11px] text-red-400">Cancelada por ${escapeHtml(x.cancelado_por_nome||'')} em ${snoDataHora(x.cancelado_em, x.pais)} — ${escapeHtml(x.motivo_cancelamento||'')}</div>` : ''}
     ${snoCardNfLinha(x)}
     <div class="flex items-center gap-2 mt-auto pt-1 flex-wrap">
       ${pendente ? (admin ? `<button class="btn btn-primary text-xs" onclick="aprovarEstouroSnorder('${x.id}')">Aprovar estouro</button>` : '') : `<button class="btn btn-ghost text-xs" onclick="snorderPDF('${x.id}')">📄 PDF</button>`}
       ${snoCardNfBotoes(x)}
+      ${!cancelada && (usuarioPodeEditarSnorder() || usuarioFinanceiroOuAdmin()) ? `<button class="btn btn-ghost text-xs" onclick="snorderDefinirDatas('${x.id}')">📅 Datas</button>` : ''}
       ${cancelada || !usuarioPodeEditarSnorder() ? '' : `<button class="btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">${pendente ? (admin ? 'Recusar' : 'Retirar pedido') : 'Cancelar Snorder'}</button>`}
     </div>
   </div>`;
@@ -11093,6 +11095,8 @@ function abrirSnorderNova(){
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Valor previsto *</label>
         <input id="sno-valor" type="text" inputmode="decimal" class="input input-brl mt-1 text-right tabular-nums font-bold" data-brl-decimals="2" value="0" oninput="snoRecalc()"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Emissão <span class="text-ink-500">(opcional)</span></label><input id="sno-emissao" type="date" class="input mt-1"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Vencimento <span class="text-ink-500">(opcional)</span></label><input id="sno-vencimento" type="date" class="input mt-1"></div>
       <div id="sno-painel" class="col-span-2 rounded-xl p-4 border border-ink-800 bg-white/5 text-sm"></div>
       <div id="sno-erro" class="col-span-2 text-xs text-red-400 hidden"></div>
     </div>
@@ -11217,6 +11221,11 @@ async function salvarSnorder(modo){
     if (cnpjDig.length === 14){   // CNPJ opcional: se falhar, a Snorder continua criada
       try { const rc = await sb.rpc('snorder_definir_cnpj', { p_id: novo.id, p_cnpj: cnpjDig }); if (rc.error) throw rc.error; const nc = Array.isArray(rc.data) ? rc.data[0] : rc.data; if (nc) Object.assign(novo, nc); }
       catch(ec){ console.warn(ec); alert('A Snorder foi criada, mas não consegui gravar o CNPJ (' + (ec?.message || ec) + '). Use o botão "CNPJ" no card.'); }
+    }
+    const dtEm = document.getElementById('sno-emissao')?.value || '', dtVe = document.getElementById('sno-vencimento')?.value || '';
+    if (dtEm || dtVe){   // datas opcionais: se falhar, a Snorder continua criada
+      try { const rd = await sb.rpc('snorder_definir_datas', { p_id: novo.id, p_data_vencimento: dtVe || null, p_data_emissao: dtEm || null }); if (rd.error) throw rd.error; const nd = Array.isArray(rd.data) ? rd.data[0] : rd.data; if (nd) Object.assign(novo, nd); }
+      catch(ed){ console.warn(ed); alert('A Snorder foi criada, mas não consegui gravar as datas (' + (ed?.message || ed) + '). Use o botão "Datas" no card.'); }
     }
     if (novo.pais === STATE.pais) s.lista = [novo, ...s.lista.filter(x => x.id !== novo.id)];
     s.salvando = false;
@@ -11454,6 +11463,26 @@ async function snorderDefinirCnpj(id){
     if (novo){ STATE.snoNf.snorders[novo.id] = novo; STATE.snorder.lista = (STATE.snorder.lista||[]).map(y => y.id === novo.id ? novo : y); }
     snoRepintar(); snoJobRepintar();
   } catch(e){ console.error(e); alert(/cnpj_invalido/.test(String(e?.message||'')) ? 'CNPJ inválido.' : (/not_authorized/.test(String(e?.message||'')) ? 'Seu usuário não pode alterar o CNPJ da Snorder.' : snoMsgErro(e))); }
+}
+
+function snoDataBR(d){ const m = String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : '—'; }
+function snoDataISO(txt){ const t = String(txt||'').trim(); if (!t) return ''; const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (!m) return null; const dd = m[1].padStart(2,'0'), mm = m[2].padStart(2,'0'); const dt = new Date(m[3] + '-' + mm + '-' + dd + 'T12:00:00'); if (isNaN(dt) || dt.getDate() !== +dd || dt.getMonth() + 1 !== +mm) return null; return m[3] + '-' + mm + '-' + dd; }
+async function snorderDefinirDatas(id){
+  const x = STATE.snoNf.snorders[id] || (STATE.snorder.lista||[]).find(y => y.id === id); if (!x) return;
+  const fmt = d => { const b = snoDataBR(d); return b === '—' ? '' : b; };
+  const em = prompt('Data de Emissão da ' + x.numero + ' (' + x.fornecedor + ').\nFormato dd/mm/aaaa. Deixe em branco para apagar.', fmt(x.data_emissao));
+  if (em === null) return;
+  const emI = snoDataISO(em); if (emI === null){ alert('Data de Emissão inválida. Use dd/mm/aaaa.'); return; }
+  const ve = prompt('Data de Vencimento da ' + x.numero + ' (' + x.fornecedor + ').\nFormato dd/mm/aaaa. Deixe em branco para apagar.', fmt(x.data_vencimento));
+  if (ve === null) return;
+  const veI = snoDataISO(ve); if (veI === null){ alert('Data de Vencimento inválida. Use dd/mm/aaaa.'); return; }
+  try {
+    const r = await sb.rpc('snorder_definir_datas', { p_id: id, p_data_vencimento: veI || null, p_data_emissao: emI || null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo){ STATE.snoNf.snorders[novo.id] = novo; STATE.snorder.lista = (STATE.snorder.lista||[]).map(y => y.id === novo.id ? novo : y); }
+    snoRepintar(); snoJobRepintar();
+  } catch(e){ console.error(e); alert(/not_authorized/.test(String(e?.message||'')) ? 'Seu usuário não pode alterar as datas da Snorder.' : snoMsgErro(e)); }
 }
 
 // ---------- Instruções de envio de NF para o fornecedor ----------
