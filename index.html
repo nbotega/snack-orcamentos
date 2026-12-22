@@ -10956,8 +10956,7 @@ function snoRepintar(){
 function snoFiltradas(){
   const s = STATE.snorder; const q = snoNorm(s.busca).trim();
   return (s.lista||[]).filter(x => {
-    if (s.status === 'abertas'){ if (x.status === 'Cancelada') return false; }
-    else if (s.status && x.status !== s.status) return false;
+    if (!snoPassaStatus(x, s.status)) return false;
     if (s.cat && x.categoria !== s.cat) return false;
     if (q){
       const alvo = snoNorm([x.numero, x.fornecedor, x.cliente, x.projeto, x.orcamento_id, x.criado_por_nome].join(' '));
@@ -11011,7 +11010,7 @@ function snoCardLista(x){
       ${pendente ? (admin ? `<button class="btn btn-primary text-xs" onclick="aprovarEstouroSnorder('${x.id}')">Aprovar estouro</button>` : '') : `<button class="btn btn-ghost text-xs" onclick="snorderPDF('${x.id}')">📄 PDF</button>`}
       ${snoCardNfBotoes(x)}
       ${!cancelada && (usuarioPodeEditarSnorder() || usuarioFinanceiroOuAdmin()) ? `<button class="btn btn-ghost text-xs" onclick="snorderDefinirDatas('${x.id}')">📅 Datas</button>` : ''}
-      ${cancelada || !usuarioPodeEditarSnorder() ? '' : `<button class="btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">${pendente ? (admin ? 'Recusar' : 'Retirar pedido') : 'Cancelar Snorder'}</button>`}
+      ${cancelada || !usuarioPodeEditarSnorder() ? '' : `<button class="btn btn-ghost text-xs text-red-400" onclick="abrirSnorderCancelar('${x.id}')">${pendente ? (admin ? 'Recusar' : 'Retirar pedido') : 'Cancelar Snorder'}</button>`}
     </div>
   </div>`;
 }
@@ -11020,24 +11019,48 @@ function snoMiolo(){
   const npend = (STATE.snorder.lista||[]).filter(x => x.status === 'Pendente').length;
   return `
     ${npend ? `<div class="rounded-xl p-3 border border-yellow-500/40 bg-yellow-500/10 text-sm flex items-center justify-between gap-3 flex-wrap"><span><b>${npend} pedido${npend===1?'':'s'} de aprovação de estouro</b> ${isAdminAcesso() ? 'aguardando você (administrador).' : 'aguardando um administrador.'} Não descontam do saldo até serem aprovados.</span><button class="underline text-xs" onclick="snoVerPendentes()">ver só os pendentes</button></div>` : ''}
-    <div id="sno-resumo" class="grid grid-cols-2 lg:grid-cols-4 gap-3">${snoCardResumo(lista)}</div>
+    <div class="flex items-center gap-2 flex-wrap"><span class="text-xs text-ink-400">Status</span>${snoChipsStatus()}</div>
+    ${(STATE.snorder.lista||[]).length > lista.length ? `<div class="text-xs text-ink-400">Mostrando <b class="text-white">${lista.length}</b> de ${(STATE.snorder.lista||[]).length} Snorders · <b>${(STATE.snorder.lista||[]).length - lista.length}</b> oculta${(STATE.snorder.lista||[]).length - lista.length === 1 ? '' : 's'} pelos filtros. <button class="underline ml-1" onclick="snoLimparFiltros()">Limpar filtros</button></div>` : ''}
+    <div id="sno-resumo" class="grid grid-cols-2 lg:grid-cols-4 gap-3">${snoCardResumo((STATE.snorder.lista||[]).filter(x => x.status !== 'Cancelada'))}</div>
     <div id="sno-lista">${lista.length
       ? `<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${lista.map(snoCardLista).join('')}</div>`
-      : `<div class="card p-10 text-center text-ink-400 text-sm">${STATE.snorder.lista.length ? 'Nenhuma Snorder com esses filtros.' : 'Ainda não há Snorders. Clique em “+ Nova Snorder” para criar a primeira.'}</div>`}
+      : `<div class="card p-10 text-center text-ink-400 text-sm">${STATE.snorder.lista.length ? 'Nenhuma Snorder com esses filtros. <button class="underline ml-1" onclick="snoLimparFiltros()">Limpar filtros</button>' : 'Ainda não há Snorders. Clique em “+ Nova Snorder” para criar a primeira.'}</div>`}
     </div>`;
 }
-function snoVerPendentes(){
-  const sel = document.getElementById('sno-f-status'); if (sel) sel.value = 'Pendente';
+const SNO_FILTROS_STATUS = [['abertas','Abertas'],['','Todas'],['estouro','Com estouro'],['Pendente','Aguardando aprovação'],['Ativa','Ativas'],['Cancelada','Canceladas']];
+function snoTemEstouro(x){ return x.status === 'Pendente' || snoCents(x.estouro_excedente) > 0 || !!x.estouro_aprovado_por; }
+function snoPassaStatus(x, st){
+  if (st === 'abertas') return x.status !== 'Cancelada';
+  if (st === 'estouro') return snoTemEstouro(x);
+  return !st || x.status === st;
+}
+function snoChipsStatus(){
+  const s = STATE.snorder; const todos = s.lista || [];
+  const sel = SNO_FILTROS_STATUS.some(f => f[0] === s.status) ? s.status : 'abertas';
+  const filtrando = sel !== 'abertas' || s.cat || (s.busca||'').trim();
+  return '<div class="flex items-center gap-2 flex-wrap">' + SNO_FILTROS_STATUS.map(([v, nome]) => {
+    const n = todos.filter(x => snoPassaStatus(x, v)).length; const on = v === sel;
+    return '<button type="button" class="btn ' + (on ? 'btn-primary' : 'btn-ghost') + ' text-xs" style="padding:6px 12px" onclick="snoSetStatus(\'' + v + '\')">' + nome + ' <span class="tabular-nums opacity-80">' + n + '</span></button>';
+  }).join('') + (filtrando ? '<button type="button" class="text-xs underline text-ink-400 ml-1" onclick="snoLimparFiltros()">Limpar filtros</button>' : '') + '</div>';
+}
+function snoSetStatus(v){
+  const s = STATE.snorder; s.status = SNO_FILTROS_STATUS.some(f => f[0] === v) ? v : 'abertas';
+  snoFiltrar();
+}
+function snoLimparFiltros(){
+  const s = STATE.snorder; s.status = 'abertas'; s.cat = ''; s.busca = '';
   const q = document.getElementById('sno-busca'); if (q) q.value = '';
   const c = document.getElementById('sno-f-cat'); if (c) c.value = '';
   snoFiltrar();
 }
+function snoVerPendentes(){ snoSetStatus('Pendente'); }
 function snoFiltrar(){
   const s = STATE.snorder;
   s.busca = document.getElementById('sno-busca')?.value || '';
   s.cat = document.getElementById('sno-f-cat')?.value || '';
-  s.status = document.getElementById('sno-f-status')?.value ?? 'abertas';
-  const m = document.getElementById('sno-miolo'); if (m) m.innerHTML = snoMiolo();
+  if (!SNO_FILTROS_STATUS.some(f => f[0] === s.status)) s.status = 'abertas';
+  try { const m = document.getElementById('sno-miolo'); if (m) m.innerHTML = snoMiolo(); }
+  catch(e){ console.error('snorder/filtro:', e); s.status = 'abertas'; const m = document.getElementById('sno-miolo'); if (m) m.innerHTML = '<div class="card p-6 text-sm text-red-400">Não consegui aplicar o filtro. <button class="underline" onclick="snoLimparFiltros()">Limpar filtros</button></div>'; }
 }
 function renderSnorder(){
   const s = STATE.snorder;
@@ -11055,8 +11078,8 @@ function renderSnorder(){
     ${s.erro ? `<div class="rounded-xl p-4 border border-red-500/40 bg-red-500/10 text-sm">Não consegui carregar as Snorders: ${escapeHtml(s.erro)} <button class="underline ml-2" onclick="carregarSnorder()">tentar de novo</button></div>` : ''}
     <div class="card p-3 flex items-center gap-2 flex-wrap">
       <input id="sno-busca" class="input" style="max-width:320px" placeholder="Buscar por nº, fornecedor, cliente, projeto…" value="${escapeHtml(s.busca)}" oninput="snoFiltrar()" autocomplete="off">
-      <select id="sno-f-cat" class="input" style="max-width:170px" onchange="snoFiltrar()"><option value="">Todas as categorias</option>${Object.entries(SNO_CATS).map(([k,c])=>`<option value="${k}" ${s.cat===k?'selected':''}>${c.nome}</option>`).join('')}</select>
-      <select id="sno-f-status" class="input" style="max-width:170px" onchange="snoFiltrar()"><option value="abertas" ${s.status==='abertas'?'selected':''}>Ativas e aguardando aprovação</option><option value="Ativa" ${s.status==='Ativa'?'selected':''}>Só ativas</option><option value="Pendente" ${s.status==='Pendente'?'selected':''}>Só aguardando aprovação</option><option value="Cancelada" ${s.status==='Cancelada'?'selected':''}>Só canceladas</option><option value="" ${s.status===''?'selected':''}>Todas</option></select>
+      <label class="text-xs text-ink-400 flex items-center gap-2">Categoria <select id="sno-f-cat" class="input" style="width:auto;min-width:190px" onchange="snoFiltrar()"><option value="">Todas as categorias</option>${Object.entries(SNO_CATS).map(([k,c])=>`<option value="${k}" ${s.cat===k?'selected':''}>${c.nome}</option>`).join('')}</select></label>
+      
     </div>
     <div id="sno-miolo" class="space-y-4">${snoMiolo()}</div>
   </div>`;
@@ -11091,19 +11114,19 @@ function abrirSnorderNova(){
       <div class="col-span-2"><label class="text-xs text-ink-400">Categoria *</label>
         <div id="sno-cats" class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-1">${snoTilesCats()}</div></div>
       <div class="col-span-2"><label class="text-xs text-ink-400">Fornecedor *</label><input id="sno-forn" class="input mt-1" maxlength="160" placeholder="Nome do fornecedor" oninput="snoRecalc()" autocomplete="off"></div>
-      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">CNPJ do fornecedor <span class="text-ink-500">(opcional — usado para conferir a NF)</span></label><input id="sno-cnpj" class="input mt-1" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00" autocomplete="off" oninput="this.value=snoCnpjFmt(this.value.replace(/\D/g,'').slice(0,14))"></div>
+      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">CNPJ do fornecedor <span class="text-ink-500">(opcional)</span></label><input id="sno-cnpj" class="input mt-1" maxlength="18" inputmode="numeric" placeholder="00.000.000/0000-00" autocomplete="off" oninput="this.value=snoCnpjFmt(this.value.replace(/\D/g,'').slice(0,14))"><div class="text-[11px] text-ink-500 mt-1">Usado para conferir a NF.</div></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Valor previsto *</label>
         <input id="sno-valor" type="text" inputmode="decimal" class="input input-brl mt-1 text-right tabular-nums font-bold" data-brl-decimals="2" value="0" oninput="snoRecalc()"></div>
-      <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
+      <div class="col-span-2"><label class="text-xs text-ink-400">Observações <span class="text-ink-500">(opcional)</span></label><input id="sno-obs" class="input mt-1" maxlength="300" placeholder="Ex.: 50% na entrega" autocomplete="off"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Emissão <span class="text-ink-500">(opcional)</span></label><input id="sno-emissao" type="date" class="input mt-1"></div>
       <div class="col-span-2 md:col-span-1"><label class="text-xs text-ink-400">Data de Vencimento <span class="text-ink-500">(opcional)</span></label><input id="sno-vencimento" type="date" class="input mt-1"></div>
       <div id="sno-painel" class="col-span-2 rounded-xl p-4 border border-ink-800 bg-white/5 text-sm"></div>
       <div id="sno-erro" class="col-span-2 text-xs text-red-400 hidden"></div>
     </div>
     <div id="sno-rodape" class="p-6 border-t border-ink-800 flex items-center justify-end gap-3">
-      <button class="btn-ghost" onclick="document.getElementById('modal-sno').remove()">Cancelar</button>
-      <button id="sno-estouro" class="btn-ghost hidden" style="border-color:#EAB308;color:#FDE68A" onclick="salvarSnorder('${isAdminAcesso() ? 'direto' : 'pedir'}')">${isAdminAcesso() ? 'Salvar acima do saldo' : 'Pedir aprovação de estouro'}</button>
-      <button id="sno-ok" class="btn-primary" disabled style="opacity:.5;cursor:not-allowed" onclick="salvarSnorder()">Salvar Snorder</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('modal-sno').remove()">Cancelar</button>
+      <button id="sno-estouro" class="btn hidden" style="background:#F59E0B;border-color:#D97706;color:#1F1300" onclick="salvarSnorder('${isAdminAcesso() ? 'direto' : 'pedir'}')">${isAdminAcesso() ? 'Salvar acima do saldo' : 'Pedir aprovação de estouro'}</button>
+      <button id="sno-ok" class="btn btn-primary" disabled style="opacity:.5;cursor:not-allowed" onclick="salvarSnorder()">Salvar Snorder</button>
     </div></div>`;
   div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
   document.body.appendChild(div);
@@ -11252,7 +11275,7 @@ function snoMostrarSucesso(x){
         ? `<div class="text-xs text-yellow-300 mt-2">Passa do saldo em ${snoFmt(x.estouro_excedente, x.pais)}. Um administrador precisa aprovar. Enquanto isso não desconta do saldo e não gera PDF.</div>`
         : `<div class="text-xs text-ink-400 mt-1">Saldo de ${escapeHtml(c.nome)} neste orçamento agora: <span class="tabular-nums">${snoFmt(x.saldo_depois, x.pais)}</span></div>${x.estouro_aprovado_por ? `<div class="text-xs text-yellow-300 mt-1">Estouro de ${snoFmt(x.estouro_excedente, x.pais)} aprovado por ${escapeHtml(x.estouro_aprovado_nome||x.estouro_aprovado_por)}.</div>` : ''}`}
     </div>`;
-  document.getElementById('sno-rodape').innerHTML = `<button class="btn-ghost" onclick="document.getElementById('modal-sno').remove()">Fechar</button>${pend ? '' : `<button class="btn-primary" onclick="snorderPDF('${x.id}')">📄 Gerar PDF</button>`}`;
+  document.getElementById('sno-rodape').innerHTML = `<button class="btn btn-ghost" onclick="document.getElementById('modal-sno').remove()">Fechar</button>${pend ? '' : `<button class="btn btn-primary" onclick="snorderPDF('${x.id}')">📄 Gerar PDF</button>`}`;
 }
 
 // ---------- Aprovar estouro (só administrador; o banco confere de novo) ----------
@@ -11279,7 +11302,7 @@ function abrirSnorderCancelar(id){
       <div class="text-xs text-ink-400 mt-1">${escapeHtml(x.fornecedor)} · ${snoFmt(x.valor, x.pais)}. ${x.status === 'Pendente' ? 'O pedido não desconta do saldo. ' : `O valor volta para o saldo de ${escapeHtml((SNO_CATS[x.categoria]||{}).nome||x.categoria)} do orçamento ${escapeHtml(x.orcamento_id)}. `}O número não é reaproveitado e a Snorder continua no histórico como Cancelada.</div></div>
     <div class="p-6 space-y-2"><label class="text-xs text-ink-400">Motivo do cancelamento *</label><textarea id="sno-motivo" rows="3" maxlength="300" class="input" placeholder="Ex.: fornecedor trocado"></textarea>
       <div id="sno-canc-erro" class="text-xs text-red-400 hidden"></div></div>
-    <div class="p-6 border-t border-ink-800 flex items-center justify-end gap-3"><button class="btn-ghost" onclick="document.getElementById('modal-sno-canc').remove()">Voltar</button><button id="sno-canc-ok" class="btn-primary" onclick="confirmarCancelarSnorder('${x.id}')">Cancelar Snorder</button></div></div>`;
+    <div class="p-6 border-t border-ink-800 flex items-center justify-end gap-3"><button class="btn btn-ghost" onclick="document.getElementById('modal-sno-canc').remove()">Voltar</button><button id="sno-canc-ok" class="btn btn-primary" onclick="confirmarCancelarSnorder('${x.id}')">Cancelar Snorder</button></div></div>`;
   div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
   document.body.appendChild(div);
   setTimeout(()=>document.getElementById('sno-motivo')?.focus(), 50);
@@ -11373,7 +11396,7 @@ function snoCardNfBotoes(x){
   const podeCnpj = usuarioPodeEditarSnorder() || usuarioFinanceiroOuAdmin();
   return (STATE.snoNf.semTabela || x.status === 'Pendente' ? '' : '<button class="btn btn-ghost text-xs" onclick="abrirSnorderNfs(\'' + x.id + '\')">🧾 NFs (' + n + ')</button>') +
     (x.status === 'Ativa' ? '<button class="btn btn-ghost text-xs" onclick="abrirSnorderInstrucoes(\'' + x.id + '\')" title="Texto pronto para mandar ao fornecedor">✉️ Instruções NF</button>' : '') +
-    (podeCnpj ? '<button class="btn-ghost text-xs text-ink-400" onclick="snorderDefinirCnpj(\'' + x.id + '\')" title="CNPJ do fornecedor: usado para conferir a NF">CNPJ</button>' : '');
+    (podeCnpj ? '<button class="btn btn-ghost text-xs text-ink-400" onclick="snorderDefinirCnpj(\'' + x.id + '\')" title="CNPJ do fornecedor: usado para conferir a NF">CNPJ</button>' : '');
 }
 
 // ---------- Painel de NFs da Snorder (modal) ----------
