@@ -10514,9 +10514,9 @@ function renderCadClientesTabela(){
   const lista = (STATE.clientesCad||[]).filter(c => !f || [c.nome,c.razao_social,c.cnpj].some(x => String(x||'').toLowerCase().includes(f)));
   if (!lista.length) return `<div class="card p-8 text-center text-ink-400 text-sm">${(STATE.clientesCad||[]).length ? 'Nenhum cliente bate com a busca.' : 'Nenhum cliente cadastrado.'}</div>`;
   const nOrc = {}; (STATE.orcamentos||[]).forEach(o => { const k = String(o.cliente||'').trim().toLowerCase(); nOrc[k] = (nOrc[k]||0)+1; });
-  return `<div class="card overflow-auto" style="max-height:calc(100vh - 230px)"><table class="w-full text-sm"><thead class="bg-ink-900 sticky top-0 z-10"><tr class="text-[10px] uppercase tracking-wider text-ink-400 text-left"><th class="p-3">Nome</th><th class="p-3">Razão Social</th><th class="p-3">CNPJ</th><th class="p-3">Endereço</th><th class="p-3">Estado</th><th class="p-3">País</th><th class="p-3">CEP</th><th class="p-3 text-center">Orçamentos</th><th class="p-3"></th></tr></thead><tbody>
+  return `<div class="card overflow-auto" style="max-height:calc(100vh - 230px)"><table class="w-full text-sm"><thead class="bg-ink-900 sticky top-0 z-10"><tr class="text-[10px] uppercase tracking-wider text-ink-400 text-left"><th class="p-3">Nome</th><th class="p-3">Razão Social</th><th class="p-3">CNPJ</th><th class="p-3">Endereço</th><th class="p-3">Estado</th><th class="p-3">País</th><th class="p-3">CEP</th><th class="p-3">Prazo de pagamento</th><th class="p-3 text-center">Orçamentos</th><th class="p-3"></th></tr></thead><tbody>
     ${lista.map(c => { const v = x => x ? escapeHtml(x) : '<span class="text-ink-600">—</span>';
-      return `<tr class="border-t border-ink-800 hover:bg-ink-850 cursor-pointer" onclick="abrirCadCliente(${c.id})"><td class="p-3 font-semibold">${escapeHtml(c.nome)}</td><td class="p-3">${v(c.razao_social)}</td><td class="p-3 font-mono text-xs">${v(c.cnpj)}</td><td class="p-3 text-xs max-w-[220px] truncate">${v(c.endereco)}</td><td class="p-3">${v(c.estado)}</td><td class="p-3">${v(c.pais_cliente)}</td><td class="p-3 font-mono text-xs">${v(c.cep)}</td><td class="p-3 text-center tabular-nums">${nOrc[String(c.nome).trim().toLowerCase()]||0}</td><td class="p-3 text-right text-ink-500">›</td></tr>`; }).join('')}
+      return `<tr class="border-t border-ink-800 hover:bg-ink-850 cursor-pointer" onclick="abrirCadCliente(${c.id})"><td class="p-3 font-semibold">${escapeHtml(c.nome)}</td><td class="p-3">${v(c.razao_social)}</td><td class="p-3 font-mono text-xs">${v(c.cnpj)}</td><td class="p-3 text-xs max-w-[220px] truncate">${v(c.endereco)}</td><td class="p-3">${v(c.estado)}</td><td class="p-3">${v(c.pais_cliente)}</td><td class="p-3 font-mono text-xs">${v(c.cep)}</td><td class="p-3 text-xs max-w-[220px] truncate" title="${escapeHtml(c.prazo_pagamento||'')}">${v(c.prazo_pagamento)}</td><td class="p-3 text-center tabular-nums">${nOrc[String(c.nome).trim().toLowerCase()]||0}</td><td class="p-3 text-right text-ink-500">›</td></tr>`; }).join('')}
   </tbody></table></div>
   <div class="text-xs text-ink-500 mt-2">${lista.length} cliente${lista.length===1?'':'s'}</div>`;
 }
@@ -10537,6 +10537,7 @@ function abrirCadCliente(id, aoSalvar){
       <div class="col-span-2"><label class="text-xs text-ink-400">Endereço</label><input id="cc-end" class="input mt-1" value="${v('endereco')}"></div>
       <div><label class="text-xs text-ink-400">Estado</label><input id="cc-uf" class="input mt-1" value="${v('estado')}"></div>
       <div><label class="text-xs text-ink-400">País</label><input id="cc-pais" class="input mt-1" value="${v('pais_cliente')}"></div>
+      <div class="col-span-2"><label class="text-xs text-ink-400">Prazo de pagamento <span class="text-ink-500">(texto livre, referência)</span></label><input id="cc-prazo" class="input mt-1" maxlength="200" placeholder="Ex.: 30 dias fora mês, pagamento dia 10" value="${v('prazo_pagamento')}"></div>
     </div>
     <div id="cc-erro" class="text-xs text-red-400 mt-2 hidden"></div>
     <div class="flex justify-between items-center mt-5">
@@ -10552,7 +10553,7 @@ async function salvarCadCliente(id){
   const nome = g('cc-nome'); if (!nome) return mostrar('O nome é obrigatório.');
   const dup = (STATE.clientesCad||[]).find(x => x.id !== id && String(x.nome).trim().toLowerCase() === nome.toLowerCase()); if (dup) return mostrar('Já existe um cliente com esse nome.');
   const antigo = id ? (STATE.clientesCad||[]).find(x=>x.id===id) : null;
-  const payload = { nome, razao_social: g('cc-razao')||null, cnpj: g('cc-cnpj')||null, endereco: g('cc-end')||null, estado: g('cc-uf')||null, pais_cliente: g('cc-pais')||null, cep: g('cc-cep')||null, pais: STATE.pais, updated_at: new Date().toISOString() };
+  const payload = { nome, razao_social: g('cc-razao')||null, cnpj: g('cc-cnpj')||null, endereco: g('cc-end')||null, estado: g('cc-uf')||null, pais_cliente: g('cc-pais')||null, cep: g('cc-cep')||null, prazo_pagamento: g('cc-prazo')||null, pais: STATE.pais, updated_at: new Date().toISOString() };
   if (antigo && antigo.nome !== nome){
     const usados = (STATE.orcamentos||[]).filter(o => String(o.cliente||'').trim().toLowerCase() === String(antigo.nome).trim().toLowerCase()).length;
     if (usados && !confirm(`"${antigo.nome}" aparece em ${usados} orçamento(s). O cadastro será renomeado, mas os orçamentos antigos continuam com o nome antigo. Continuar?`)) return;
@@ -11119,6 +11120,7 @@ function abrirSnorderNova(){
       <div class="col-span-2"><label class="text-xs text-ink-400">Orçamento aprovado *</label>
         <input id="sno-orc-busca" class="input mt-1 py-1.5 text-xs" placeholder="Filtrar por nº, cliente ou projeto…" autocomplete="off" oninput="snoFiltrarOrcs(this.value)">
         <select id="sno-orc" class="input mt-1" onchange="snoOrcMudou()">${snoOptsOrc('', '')}</select></div>
+      <div id="sno-prazo-cli" class="col-span-2 hidden"></div>
       <div class="col-span-2"><label class="text-xs text-ink-400">Categoria *</label>
         <div id="sno-cats" class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-1">${snoTilesCats()}</div></div>
       <div class="col-span-2"><label class="text-xs text-ink-400">Fornecedor *</label><input id="sno-forn" class="input mt-1" maxlength="160" placeholder="Nome do fornecedor" oninput="snoRecalc()" autocomplete="off"></div>
@@ -11141,6 +11143,7 @@ function abrirSnorderNova(){
   aplicarBRLEmTodos();
   snoRecalc();
   setTimeout(()=>document.getElementById('sno-orc-busca')?.focus(), 50);
+  if (!(STATE.clientesCad||[]).length){ Promise.resolve(carregarClientesCad()).then(snoAtualizarPrazoCli).catch(()=>{}); }
 }
 function snoFiltrarOrcs(txt){
   const sel = document.getElementById('sno-orc'); if (!sel) return;
@@ -11196,7 +11199,25 @@ function snoEscolherCat(k){
   snoSugerirVencimentoPorCat(k);
   snoRecalc();
 }
+function snoClientePrazoHtml(){
+  const id = document.getElementById('sno-orc')?.value || '';
+  const orc = id ? (STATE.orcamentos||[]).find(o => String(o.id) === String(id)) : null;
+  if (!orc) return '';
+  const nome = String(orc.cliente||'').trim();
+  const cad = (STATE.clientesCad||[]).find(c => String(c.nome||'').trim().toLowerCase() === nome.toLowerCase());
+  const prazo = String(cad?.prazo_pagamento||'').trim();
+  return '<div class="rounded-xl px-4 py-3 border ' + (prazo ? 'border-yellow-400/60 bg-yellow-400/10' : 'border-ink-700 bg-white/5') + ' text-sm flex items-start gap-3">' +
+    '<span class="text-lg leading-none">🗓️</span><div><div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Prazo de pagamento do cliente · ' + escapeHtml(nome || '—') + '</div>' +
+    (prazo ? '<div class="font-semibold text-yellow-200 mt-0.5">' + escapeHtml(prazo) + '</div>' : '<div class="text-ink-400 mt-0.5">Prazo de pagamento não cadastrado' + (cad ? '' : ' (cliente sem cadastro)') + '.</div>') +
+    '<div class="text-[11px] text-ink-500 mt-0.5">Só referência: não altera a sugestão de vencimento por categoria.</div></div></div>';
+}
+function snoAtualizarPrazoCli(){
+  const el = document.getElementById('sno-prazo-cli'); if (!el) return;
+  const h = snoClientePrazoHtml();
+  el.innerHTML = h; el.classList.toggle('hidden', !h);
+}
 async function snoOrcMudou(){
+  snoAtualizarPrazoCli();
   const s = STATE.snorder; const id = document.getElementById('sno-orc')?.value || '';
   const m = document.getElementById('modal-sno'); if (!m) return;
   const tok = (s._tokSaldo = (s._tokSaldo||0) + 1);
