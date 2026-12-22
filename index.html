@@ -276,6 +276,11 @@ tailwind.config = {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           Custos
         </div>
+        <div class="nav-item" data-route="recebimento-nfs" title="Protótipo: Recebimento de NFs de fornecedores">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+          Recebimento de NFs
+          <span id="nav-recnf-count" class="ml-auto badge-num hidden" style="background:#FF5722;color:#fff;">0</span>
+        </div>
         <div class="nav-item" data-route="nota-rapida" title="Registro rápido de nota (mobile)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           Nota rápida
@@ -947,7 +952,7 @@ const VIEW_TITLES = {
   comparador:'Comparador de Cenários', clientes:'Clientes',
   premissas:'Premissas', cargos:'Cargos & Salários', tipos:'Tipos de Orçamento',
   detalhe:'Orçamento', cliente:'Cliente', carta:'SOW',
-  custos:'Custos & Pagamentos', 'custos-job':'Custos por Job',
+  custos:'Custos & Pagamentos', 'recebimento-nfs':'Recebimento de NFs (Protótipo)', 'custos-job':'Custos por Job',
   'nota-rapida':'Nota Rápida',
   'relatorio-mensal':'Relatório de Custos',
   'backlog':'Backlog de Faturamento',
@@ -1008,6 +1013,7 @@ function render() {
   else if (r==='cliente') el.innerHTML = renderClienteDetalhe(STATE.ctx);
   else if (r==='carta') el.innerHTML = renderCarta(STATE.ctx);
   else if (r==='custos') el.innerHTML = renderCustos();
+  else if (r==='recebimento-nfs') { el.innerHTML = renderRecebimentoNfs(); carregarRecebimentoNfs(); }
   else if (r==='nota-rapida') { el.innerHTML = renderNotaRapida(); bindNotaRapida(); }
   else if (r==='validador') { el.innerHTML = renderValidadorNotas(); carregarNfRegistradoPor(); atualizarSubtotalSelecionadasNR(); }
   else if (r==='backlog') { el.innerHTML = renderBacklog(); carregarBacklogStatus(); }
@@ -5936,6 +5942,7 @@ const ABAS_DEF = [
   {id:'snackstudios', nome:'SnackStudios'},
   {id:'snorder', nome:'Snorder'},
   {id:'custos', nome:'Custos'},
+  {id:'recebimento-nfs', nome:'Recebimento de NFs (protótipo)'},
   {id:'nota-rapida', nome:'Nota rápida'},
   {id:'validador', nome:'Validar NF Rápida'},
   {id:'relatorio-mensal', nome:'Relatório de Custos'},
@@ -5947,7 +5954,7 @@ const ABAS_DEF = [
 ];
 // Sub-rotas herdam a permissão da aba "pai"
 // Abas liberadas à parte: "Todas as abas" não inclui; só admin ou marcação explícita
-const ABAS_A_PARTE = ['pipeline','snackflow','snorder','custos-job'];
+const ABAS_A_PARTE = ['pipeline','snackflow','snorder','recebimento-nfs','custos-job'];
 // Abas que exigem marcação explícita no usuário: nem administrador nem "Todas as abas" liberam sozinhos
 const ABAS_EXPLICITAS = ['custos-job'];
 function abaMarcadaUsuario(u, id){ return (ABAS_EXPLICITAS.includes(id) ? false : !!u.admin) || (u.abas||[]).includes(id); }
@@ -5986,6 +5993,7 @@ function podeAba(r){
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
   if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && ((a.abas||[]).includes('snorder') || (a.areas||[]).includes('Financeiro'))); // financeiro: só leitura (Snorder × NF)
+  if (r === 'recebimento-nfs') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('recebimento-nfs'));
   if (r === 'custos-job') return FEATURE_CUSTOS_JOB && !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
   if (!a) return true;
   if (a.ativo === false) return false;
@@ -5996,7 +6004,7 @@ function podeAba(r){
   return abas.includes(base);
 }
 function primeiraAbaPermitida(){
-  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','snorder','custos','custos-job','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
+  const ordem = ['dashboard','orcamentos','novo','clientes','backlog','pipeline','snackflow','snackstudios','snorder','custos','recebimento-nfs','custos-job','nota-rapida','validador','relatorio-mensal','realizado','comparador','premissas','cargos','tipos'];
   return ordem.find(r => podeAba(r)) || 'nota-rapida';
 }
 function aplicarAcessoNaUI(){
@@ -12977,6 +12985,558 @@ async function definirFatAcessoUsuario(i, el){
     const cont = document.getElementById('modal-usuario-conteudo');
     if (cont) cont.innerHTML = renderUsuarioConfig(i);
     if (msg) { const e2 = document.getElementById('fat-acesso-erro-' + i); if (e2) { e2.textContent = msg; e2.classList.remove('hidden'); } }
+  }
+}
+
+
+// ============================================================================
+// MÓDULO RECEBIMENTO DE NFs (PROTÓTIPO — somente leitura da planilha oficial)
+// ============================================================================
+STATE.recNf = {
+  lista: [],
+  carregado: false,
+  carregando: false,
+  erro: null,
+  aba: 'pendente', // 'pendente' | 'aceita' | 'recusada' | 'todas'
+  busca: '',
+  ano: '',
+  retorno: '',
+  origem: '',
+  limite: 60,
+  ultimaImportacao: null
+};
+
+function recNfDataBR(d, raw){
+  const m = String(d||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[3] + '/' + m[2] + '/' + m[1];
+  const r = String(raw||'').trim();
+  return r || '—';
+}
+function recNfDataHoraBR(iso, raw){
+  if (iso){
+    try {
+      const d = new Date(iso);
+      if (!isNaN(d)){
+        const dia = d.toLocaleDateString('pt-BR', { timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', year:'numeric' });
+        const hora = d.toLocaleTimeString('pt-BR', { timeZone:'America/Sao_Paulo', hour:'2-digit', minute:'2-digit' });
+        return dia + ' às ' + hora;
+      }
+    } catch(e){}
+  }
+  return String(raw||'').trim() || '—';
+}
+function recNfCnpjFmt(v){
+  const d = String(v||'').replace(/\D/g, '');
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  return String(v||'').trim() || '—';
+}
+function recNfValorFmt(v, raw){
+  if (v !== null && v !== undefined && v !== '' && !isNaN(Number(v))){
+    return 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits:2, maximumFractionDigits:2 });
+  }
+  const r = String(raw||'').trim();
+  return r ? ('R$ ' + r) : '—';
+}
+function recNfNorm(s){
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+function recNfRetornoCat(ret){
+  const u = String(ret||'').trim().toUpperCase();
+  if (!u || u === 'N/A') return 'na';
+  if (u.startsWith('APROVADO')) return 'aprovado';
+  if (u.startsWith('REPROVADO')) return 'reprovado';
+  if (u.startsWith('PENDENTE')) return 'pendente';
+  return 'outro';
+}
+function recNfAno(x){
+  const s = String(x.recebida_em || x.data_emissao || x.recebida_em_raw || x.data_emissao_raw || '');
+  const m = s.match(/\b(20\d{2})\b/);
+  return m ? m[1] : '';
+}
+
+function recNfAtualizarBadge(){
+  const el = document.getElementById('nav-recnf-count');
+  if (!el) return;
+  const n = (STATE.recNf.lista||[]).filter(x => x.status_proto === 'pendente').length;
+  el.textContent = String(n);
+  el.classList.toggle('hidden', n === 0);
+}
+
+async function carregarRecebimentoNfs(forcar){
+  const s = STATE.recNf;
+  if (s.carregando) return;
+  if (s.carregado && !forcar){ recNfRepintar(); return; }
+  s.carregando = true; s.erro = null;
+  recNfRepintar();
+  try {
+    const todos = [];
+    const PAGE = 1000;
+    for (let from = 0; from < 10000; from += PAGE){
+      const r = await sb.from('nf_recebimento_proto')
+        .select('*')
+        .order('recebida_em', { ascending:false, nullsFirst:false })
+        .order('planilha_linha', { ascending:false })
+        .range(from, from + PAGE - 1);
+      if (r.error) throw r.error;
+      const chunk = r.data || [];
+      todos.push(...chunk);
+      if (chunk.length < PAGE) break;
+    }
+    s.lista = todos;
+    s.carregado = true;
+    s.ultimaImportacao = todos.reduce((mx, x) => (!mx || String(x.importado_em||'') > mx) ? String(x.importado_em||'') : mx, '');
+    recNfAtualizarBadge();
+  } catch(e){
+    console.error('recebimento-nfs:', e);
+    s.erro = e?.message || String(e);
+  } finally {
+    s.carregando = false;
+    recNfRepintar();
+  }
+}
+
+function recNfRepintar(){
+  if (STATE.route !== 'recebimento-nfs') return;
+  const el = document.getElementById('view');
+  if (el) el.innerHTML = renderRecebimentoNfs();
+}
+
+function recNfFiltradas(){
+  const s = STATE.recNf;
+  const q = recNfNorm(s.busca).trim();
+  const termos = q ? q.split(/\s+/) : [];
+  return (s.lista||[]).filter(x => {
+    if (s.aba !== 'todas' && x.status_proto !== s.aba) return false;
+    if (s.ano && recNfAno(x) !== s.ano) return false;
+    if (s.retorno && recNfRetornoCat(x.retorno_resp_interno) !== s.retorno) return false;
+    if (s.origem && x.decisao_origem !== s.origem) return false;
+    if (termos.length){
+      const alvo = recNfNorm([
+        x.razao_social, x.nome_remetente, x.talento, x.cnpj, x.numero_nf,
+        x.job, x.snorder_numero, x.origem_id, x.responsavel_interno,
+        x.decisao_nota, x.motivo_planilha, x.email_remetente
+      ].join(' '));
+      if (!termos.every(t => alvo.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+function recNfSetAba(aba){
+  STATE.recNf.aba = aba;
+  STATE.recNf.limite = 60;
+  recNfRepintar();
+}
+function recNfFiltrar(){
+  const s = STATE.recNf;
+  s.busca = document.getElementById('recnf-busca')?.value || '';
+  s.ano = document.getElementById('recnf-ano')?.value || '';
+  s.retorno = document.getElementById('recnf-retorno')?.value || '';
+  s.origem = document.getElementById('recnf-origem')?.value || '';
+  s.limite = 60;
+  const miolo = document.getElementById('recnf-miolo');
+  if (miolo) miolo.innerHTML = renderRecebimentoNfsMiolo();
+}
+function recNfLimparFiltros(){
+  const s = STATE.recNf;
+  s.busca = ''; s.ano = ''; s.retorno = ''; s.origem = ''; s.limite = 60;
+  recNfRepintar();
+}
+function recNfVerMais(){
+  STATE.recNf.limite += 80;
+  const miolo = document.getElementById('recnf-miolo');
+  if (miolo) miolo.innerHTML = renderRecebimentoNfsMiolo();
+}
+
+function renderRecebimentoNfs(){
+  const s = STATE.recNf;
+  const todos = s.lista || [];
+  const pend = todos.filter(x => x.status_proto === 'pendente');
+  const acei = todos.filter(x => x.status_proto === 'aceita');
+  const recu = todos.filter(x => x.status_proto === 'recusada');
+  const soma = arr => arr.reduce((a, x) => a + (Number(x.valor)||0), 0);
+  const anos = [...new Set(todos.map(recNfAno).filter(Boolean))].sort().reverse();
+
+  return `
+  <div class="space-y-4 fade-in">
+    <div class="rounded-xl p-3.5 border border-purple-500/40 bg-purple-500/10 flex items-center justify-between gap-3 flex-wrap">
+      <div class="text-xs leading-relaxed">
+        <span class="pill" style="background:#5B2EFF;color:#fff;font-weight:700;margin-right:6px">PROTÓTIPO</span>
+        <b>Recebimento de NFs</b> — espelho somente leitura da planilha oficial (<span class="font-mono">RECEBIMENTO NFs OFICIAL</span>).
+        Decisões de <b>Aceitar / Recusar</b> ficam gravadas apenas neste protótipo (não alteram a planilha oficial nem as NFs da Snorder) e os e-mails ao fornecedor são exibidos apenas como <b>prévia</b> (nenhum e-mail é disparado automaticamente).
+        ${s.ultimaImportacao ? `<span class="text-ink-400 ml-1">Última importação: ${recNfDataHoraBR(s.ultimaImportacao)}</span>` : ''}
+      </div>
+      <button class="btn btn-ghost text-xs" onclick="carregarRecebimentoNfs(true)" ${s.carregando?'disabled':''}>${s.carregando ? 'Carregando…' : '🔄 Recarregar dados'}</button>
+    </div>
+
+    <div class="flex items-center justify-between gap-4 flex-wrap">
+      <div>
+        <h1 class="font-display font-bold text-2xl">Recebimento de NFs</h1>
+        <div class="text-sm text-ink-400">Fila de conferência do Financeiro, base pesquisável de NFs aceitas, histórico de recusadas e prévia do e-mail ao fornecedor.</div>
+      </div>
+    </div>
+
+    ${s.erro ? `<div class="rounded-xl p-4 border border-red-500/40 bg-red-500/10 text-sm text-red-300">Erro ao carregar NFs: ${escapeHtml(s.erro)} <button class="underline ml-2" onclick="carregarRecebimentoNfs(true)">tentar de novo</button></div>` : ''}
+
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <button type="button" onclick="recNfSetAba('pendente')" class="card p-4 text-left transition hover:brightness-110" style="border-left:4px solid #EAB308;${s.aba==='pendente'?'outline:2px solid #EAB308':''}">
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Pendentes</div>
+        <div class="font-display font-bold text-2xl tabular-nums mt-1">${pend.length.toLocaleString('pt-BR')}</div>
+        <div class="text-xs text-ink-400 tabular-nums mt-0.5">${recNfValorFmt(soma(pend))}</div>
+      </button>
+      <button type="button" onclick="recNfSetAba('aceita')" class="card p-4 text-left transition hover:brightness-110" style="border-left:4px solid #22C55E;${s.aba==='aceita'?'outline:2px solid #22C55E':''}">
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Base Aceitas</div>
+        <div class="font-display font-bold text-2xl tabular-nums mt-1">${acei.length.toLocaleString('pt-BR')}</div>
+        <div class="text-xs text-ink-400 tabular-nums mt-0.5">${recNfValorFmt(soma(acei))}</div>
+      </button>
+      <button type="button" onclick="recNfSetAba('recusada')" class="card p-4 text-left transition hover:brightness-110" style="border-left:4px solid #EF4444;${s.aba==='recusada'?'outline:2px solid #EF4444':''}">
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Recusadas</div>
+        <div class="font-display font-bold text-2xl tabular-nums mt-1">${recu.length.toLocaleString('pt-BR')}</div>
+        <div class="text-xs text-ink-400 tabular-nums mt-0.5">${recNfValorFmt(soma(recu))}</div>
+      </button>
+      <button type="button" onclick="recNfSetAba('todas')" class="card p-4 text-left transition hover:brightness-110" style="border-left:4px solid #5B2EFF;${s.aba==='todas'?'outline:2px solid #5B2EFF':''}">
+        <div class="text-[11px] uppercase tracking-widest text-ink-400 font-semibold">Total importado</div>
+        <div class="font-display font-bold text-2xl tabular-nums mt-1">${todos.length.toLocaleString('pt-BR')}</div>
+        <div class="text-xs text-ink-400 mt-0.5">Planilha oficial (2023–2026)</div>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      ${[
+        ['pendente', 'Pendentes', pend.length],
+        ['aceita', 'Base Aceitas', acei.length],
+        ['recusada', 'Recusadas', recu.length],
+        ['todas', 'Todas', todos.length]
+      ].map(([id, rot, n]) => `<button type="button" class="btn ${s.aba===id?'btn-primary':'btn-ghost'} text-xs" style="padding:7px 14px" onclick="recNfSetAba('${id}')">${rot} <span class="tabular-nums opacity-80">${n.toLocaleString('pt-BR')}</span></button>`).join('')}
+    </div>
+
+    <div class="card p-3 flex items-center gap-2 flex-wrap">
+      <input id="recnf-busca" class="input" style="max-width:340px" placeholder="Buscar fornecedor, CNPJ, NF, JOB, Snorder, talento…" value="${escapeHtml(s.busca)}" oninput="recNfFiltrar()" autocomplete="off">
+      <select id="recnf-ano" class="input" style="width:auto;min-width:130px" onchange="recNfFiltrar()">
+        <option value="">Todos os anos</option>
+        ${anos.map(a => `<option value="${a}" ${s.ano===a?'selected':''}>${a}</option>`).join('')}
+      </select>
+      <select id="recnf-retorno" class="input" style="width:auto;min-width:170px" onchange="recNfFiltrar()">
+        <option value="">Retorno resp.: todos</option>
+        <option value="aprovado" ${s.retorno==='aprovado'?'selected':''}>Resp. Aprovado</option>
+        <option value="pendente" ${s.retorno==='pendente'?'selected':''}>Resp. Pendente</option>
+        <option value="reprovado" ${s.retorno==='reprovado'?'selected':''}>Resp. Reprovado</option>
+        <option value="na" ${s.retorno==='na'?'selected':''}>Resp. N/A</option>
+      </select>
+      <select id="recnf-origem" class="input" style="width:auto;min-width:175px" onchange="recNfFiltrar()">
+        <option value="">Origem: todas</option>
+        <option value="prototipo" ${s.origem==='prototipo'?'selected':''}>Decididas no protótipo</option>
+        <option value="planilha" ${s.origem==='planilha'?'selected':''}>Importadas da planilha</option>
+      </select>
+      ${(s.busca || s.ano || s.retorno || s.origem) ? `<button type="button" class="btn btn-ghost text-xs" onclick="recNfLimparFiltros()">Limpar filtros</button>` : ''}
+    </div>
+
+    <div id="recnf-miolo" class="space-y-3">
+      ${s.carregando && !s.carregado ? '<div class="card p-10 text-center text-ink-400 text-sm">Carregando NFs da base do protótipo…</div>' : renderRecebimentoNfsMiolo()}
+    </div>
+  </div>`;
+}
+
+function renderRecebimentoNfsMiolo(){
+  const s = STATE.recNf;
+  const filtradas = recNfFiltradas();
+  const visiveis = filtradas.slice(0, s.limite);
+  const somaVis = filtradas.reduce((a, x) => a + (Number(x.valor)||0), 0);
+
+  if (!filtradas.length){
+    return `<div class="card p-10 text-center text-ink-400 text-sm">
+      Nenhuma NF encontrada neste filtro.
+      ${(s.busca || s.ano || s.retorno || s.origem) ? '<button class="underline ml-1" onclick="recNfLimparFiltros()">Limpar filtros</button>' : ''}
+    </div>`;
+  }
+
+  return `
+    <div class="flex items-center justify-between text-xs text-ink-400 flex-wrap gap-2">
+      <span>Mostrando <b class="text-white">${visiveis.length.toLocaleString('pt-BR')}</b> de <b class="text-white">${filtradas.length.toLocaleString('pt-BR')}</b> NFs · Soma do filtro: <b class="text-white tabular-nums">${recNfValorFmt(somaVis)}</b></span>
+    </div>
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+      ${visiveis.map(renderRecNfCard).join('')}
+    </div>
+    ${filtradas.length > visiveis.length ? `<div class="text-center pt-2"><button class="btn btn-ghost text-xs" onclick="recNfVerMais()">Carregar mais (${(filtradas.length - visiveis.length).toLocaleString('pt-BR')} restantes)</button></div>` : ''}
+  `;
+}
+
+function renderRecNfCard(x){
+  const st = x.status_proto;
+  const stLabel = st === 'aceita' ? 'Aceita' : st === 'recusada' ? 'Recusada' : 'Pendente';
+  const stClass = st === 'aceita' ? 'pill-green' : st === 'recusada' ? 'pill-red' : 'pill-yellow';
+  const retCat = recNfRetornoCat(x.retorno_resp_interno);
+  const retLabel = retCat === 'aprovado' ? 'Resp: Aprovado' : retCat === 'reprovado' ? 'Resp: Reprovado' : retCat === 'pendente' ? 'Resp: Pendente' : 'Resp: N/A';
+  const retClass = retCat === 'aprovado' ? 'pill-green' : retCat === 'reprovado' ? 'pill-red' : retCat === 'pendente' ? 'pill-yellow' : '';
+  const forn = x.razao_social || x.nome_remetente || 'Fornecedor não informado';
+  const nota = x.decisao_nota || x.motivo_planilha || '';
+  const borda = st === 'aceita' ? '#22C55E' : st === 'recusada' ? '#EF4444' : '#EAB308';
+
+  return `<div class="card p-4 flex flex-col gap-2.5" style="border-left:4px solid ${borda}">
+    <div class="flex items-start justify-between gap-2 flex-wrap">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="font-mono text-xs text-ink-400">#${escapeHtml(x.origem_id || '')}</span>
+        ${x.numero_nf ? `<span class="font-mono text-xs font-semibold">NF ${escapeHtml(x.numero_nf)}</span>` : ''}
+        ${x.snorder_numero ? `<span class="pill" style="background:#5B2EFF22;color:#C4B5FD;border:1px solid #5B2EFF55">${escapeHtml(x.snorder_numero)}</span>` : ''}
+        ${x.job ? `<span class="text-xs text-ink-400">JOB ${escapeHtml(x.job)}</span>` : ''}
+      </div>
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <span class="pill ${retClass}" style="${!retClass?'background:var(--surface-2);color:rgb(var(--ink-300))':''}">${retLabel}</span>
+        <span class="pill ${stClass}">${stLabel}</span>
+        ${x.aceito_planilha && x.aceito_planilha.toUpperCase() === 'RISCO SACADO' ? '<span class="pill" style="background:#0EA5E922;color:#7DD3FC;border:1px solid #0EA5E955">Risco Sacado</span>' : ''}
+        ${x.decisao_origem === 'prototipo' ? '<span class="pill" style="background:#5B2EFF22;color:#C4B5FD;border:1px solid #5B2EFF55">Protótipo</span>' : ''}
+      </div>
+    </div>
+
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <div class="font-display font-bold text-base leading-snug truncate" title="${escapeHtml(forn)}">${escapeHtml(forn)}</div>
+        <div class="text-xs text-ink-400 mt-0.5">
+          CNPJ: <span class="font-mono">${escapeHtml(recNfCnpjFmt(x.cnpj))}</span>
+          ${x.talento ? ` · Talento: ${escapeHtml(x.talento)}` : ''}
+          ${x.nome_remetente && x.razao_social && x.nome_remetente !== x.razao_social ? ` · Remetente: ${escapeHtml(x.nome_remetente)}` : ''}
+        </div>
+      </div>
+      <div class="font-display font-bold text-lg tabular-nums whitespace-nowrap">${recNfValorFmt(x.valor, x.valor_raw)}</div>
+    </div>
+
+    <div class="text-[11px] text-ink-400 flex flex-wrap gap-x-3 gap-y-1">
+      <span>Emissão: <b class="tabular-nums text-ink-200">${escapeHtml(recNfDataBR(x.data_emissao, x.data_emissao_raw))}</b></span>
+      <span>Vencimento: <b class="tabular-nums text-ink-200">${escapeHtml(recNfDataBR(x.data_vencimento, x.data_vencimento_raw))}</b></span>
+      <span>Recebida: <span class="tabular-nums">${escapeHtml(recNfDataHoraBR(x.recebida_em, x.recebida_em_raw))}</span></span>
+      ${x.responsavel_interno ? `<span>Resp.: ${escapeHtml(x.responsavel_interno)}</span>` : ''}
+    </div>
+
+    ${nota ? `<div class="rounded-lg px-3 py-2 bg-white/5 text-xs text-ink-300"><span class="text-ink-400 font-semibold">Nota / Motivo:</span> ${escapeHtml(nota)}</div>` : ''}
+    ${x.decisao_origem === 'prototipo' && x.decisao_por_nome ? `<div class="text-[11px] text-purple-300">Decisão no protótipo por ${escapeHtml(x.decisao_por_nome)} em ${recNfDataHoraBR(x.decisao_em)}</div>` : ''}
+
+    <div class="flex items-center gap-2 mt-auto pt-1 flex-wrap">
+      ${x.arquivo_url ? `<a class="btn btn-ghost text-xs" href="${escapeHtml(x.arquivo_url)}" target="_blank" rel="noopener noreferrer">📄 Arquivo no Drive</a>` : '<span class="text-xs text-ink-500">Sem link de arquivo</span>'}
+      ${st === 'pendente' ? `
+        <button class="btn text-xs" style="background:#16A34A;color:#fff" onclick="abrirRecNfDecisao('${x.id}','aceita')">✅ Aceitar</button>
+        <button class="btn btn-ghost text-xs text-red-400" onclick="abrirRecNfDecisao('${x.id}','recusada')">❌ Recusar</button>
+      ` : `
+        <button class="btn btn-ghost text-xs" onclick="abrirRecNfEmailModal('${x.id}')">✉️ Prévia do e-mail</button>
+        <button class="btn btn-ghost text-xs text-ink-400" onclick="recNfVoltarPendente('${x.id}')">↩️ Voltar p/ pendente</button>
+      `}
+    </div>
+  </div>`;
+}
+
+function abrirRecNfDecisao(id, acao){
+  const x = (STATE.recNf.lista||[]).find(y => y.id === id);
+  if (!x) return;
+  const old = document.getElementById('modal-recnf-dec'); if (old) old.remove();
+  const aceitando = acao === 'aceita';
+  const div = document.createElement('div');
+  div.id = 'modal-recnf-dec';
+  div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.innerHTML = `<div class="card w-full max-w-lg" onclick="event.stopPropagation()">
+    <div class="p-5 border-b border-ink-800 flex items-start justify-between gap-3">
+      <div>
+        <h3 class="font-bold text-lg">${aceitando ? 'Aceitar NF' : 'Recusar NF'} #${escapeHtml(x.origem_id || '')}</h3>
+        <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.razao_social || x.nome_remetente || '')} · ${recNfValorFmt(x.valor, x.valor_raw)} · NF ${escapeHtml(x.numero_nf || '—')}</div>
+      </div>
+      <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById('modal-recnf-dec').remove()">×</button>
+    </div>
+    <div class="p-5 space-y-3">
+      <div class="text-xs rounded-lg p-2.5 bg-purple-500/10 border border-purple-500/30 text-purple-200">
+        <b>Protótipo:</b> esta ação salva apenas na base do protótipo (não altera a planilha oficial nem envia e-mail automático ao fornecedor).
+      </div>
+      <div>
+        <label class="text-xs text-ink-400">${aceitando ? 'Nota do Financeiro (opcional — aparece na prévia do e-mail)' : 'Motivo da recusa * (aparece na prévia do e-mail ao fornecedor)'}</label>
+        <textarea id="recnf-dec-nota" rows="4" class="input mt-1" placeholder="${aceitando ? 'Ex.: NF conferida e programada para pagamento no vencimento.' : 'Ex.: Valor divergente do aprovado / CNPJ incorreto / favor reemitir com dados corretos.'}">${escapeHtml(x.decisao_nota || x.motivo_planilha || '')}</textarea>
+      </div>
+      <label class="flex items-center gap-2 text-xs text-ink-300 cursor-pointer">
+        <input id="recnf-dec-abrir-email" type="checkbox" checked>
+        Abrir a prévia do e-mail ao fornecedor logo após confirmar
+      </label>
+      <div id="recnf-dec-erro" class="text-xs text-red-400 hidden"></div>
+    </div>
+    <div class="p-5 border-t border-ink-800 flex items-center justify-end gap-3">
+      <button class="btn btn-ghost" onclick="document.getElementById('modal-recnf-dec').remove()">Cancelar</button>
+      <button id="recnf-dec-ok" class="btn ${aceitando?'':'btn-primary'}" style="${aceitando?'background:#16A34A;color:#fff':''}" onclick="confirmarRecNfDecisao('${x.id}','${acao}')">${aceitando ? 'Confirmar Aceite' : 'Confirmar Recusa'}</button>
+    </div>
+  </div>`;
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  document.body.appendChild(div);
+  setTimeout(() => document.getElementById('recnf-dec-nota')?.focus(), 50);
+}
+
+async function confirmarRecNfDecisao(id, acao){
+  const nota = (document.getElementById('recnf-dec-nota')?.value || '').trim();
+  const abrirEmail = !!document.getElementById('recnf-dec-abrir-email')?.checked;
+  const errEl = document.getElementById('recnf-dec-erro');
+  if (acao === 'recusada' && !nota){
+    if (errEl){ errEl.textContent = 'Informe o motivo da recusa.'; errEl.classList.remove('hidden'); }
+    return;
+  }
+  const btn = document.getElementById('recnf-dec-ok');
+  if (btn){ btn.disabled = true; btn.textContent = 'Salvando…'; }
+  try {
+    const r = await sb.rpc('nf_recebimento_proto_decidir', { p_id: id, p_status: acao, p_nota: nota || null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo){
+      STATE.recNf.lista = (STATE.recNf.lista||[]).map(y => y.id === novo.id ? novo : y);
+      recNfAtualizarBadge();
+    }
+    document.getElementById('modal-recnf-dec')?.remove();
+    recNfRepintar();
+    if (abrirEmail) abrirRecNfEmailModal(id);
+  } catch(e){
+    console.error(e);
+    if (errEl){ errEl.textContent = e?.message || String(e); errEl.classList.remove('hidden'); }
+    if (btn){ btn.disabled = false; btn.textContent = acao === 'aceita' ? 'Confirmar Aceite' : 'Confirmar Recusa'; }
+  }
+}
+
+async function recNfVoltarPendente(id){
+  if (!confirm('Voltar esta NF para Pendente no protótipo? (Não altera a planilha oficial.)')) return;
+  try {
+    const r = await sb.rpc('nf_recebimento_proto_decidir', { p_id: id, p_status: 'pendente', p_nota: null });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo){
+      STATE.recNf.lista = (STATE.recNf.lista||[]).map(y => y.id === novo.id ? novo : y);
+      recNfAtualizarBadge();
+    }
+    recNfRepintar();
+  } catch(e){
+    alert('Não consegui alterar o status: ' + (e?.message || e));
+  }
+}
+
+function recNfMontarEmail(x){
+  const aceita = x.status_proto === 'aceita';
+  const forn = x.razao_social || x.nome_remetente || 'Fornecedor';
+  const nf = x.numero_nf ? ('NF ' + x.numero_nf) : ('protocolo #' + (x.origem_id || ''));
+  const val = recNfValorFmt(x.valor, x.valor_raw);
+  const venc = recNfDataBR(x.data_vencimento, x.data_vencimento_raw);
+  const emis = recNfDataBR(x.data_emissao, x.data_emissao_raw);
+  const nota = (x.decisao_nota || x.motivo_planilha || '').trim();
+  const ref = x.snorder_numero ? ('Snorder ' + x.snorder_numero + (x.job ? ' · JOB ' + x.job : '')) : (x.job ? ('JOB ' + x.job) : '—');
+
+  const assunto = aceita
+    ? `[Snack] Nota Fiscal aceita — ${nf} (${val})`
+    : `[Snack] Ação necessária: Nota Fiscal recusada — ${nf} (${val})`;
+
+  const texto = [
+    `Olá, ${forn}!`,
+    '',
+    aceita
+      ? `Sua Nota Fiscal (${nf}) foi conferida e ACEITA pelo Financeiro da Snack.`
+      : `Sua Nota Fiscal (${nf}) foi RECUSADA na conferência do Financeiro da Snack e precisa de ajuste.`,
+    '',
+    `• Número da NF: ${x.numero_nf || '—'}`,
+    `• Valor: ${val}`,
+    `• CNPJ: ${recNfCnpjFmt(x.cnpj)}`,
+    `• Referência: ${ref}`,
+    `• Emissão: ${emis} | Vencimento: ${venc}`,
+    nota ? ('\n' + (aceita ? 'Observação do Financeiro: ' : 'Motivo da recusa: ') + nota) : '',
+    '',
+    aceita
+      ? 'O pagamento seguirá conforme a data de vencimento combinada.'
+      : 'Por favor, verifique o motivo acima e reenvie a nota corrigida pelo portal oficial de pagamento da Snack (pagamento.redesnack.com.br).',
+    '',
+    'Dúvidas: financeiro@redesnack.com.br',
+    'Equipe Financeiro · Snack'
+  ].filter((l, i, arr) => !(l === '' && arr[i-1] === '')).join('\n');
+
+  const badgeBg = aceita ? '#DCFCE7' : '#FEE2E2';
+  const badgeFg = aceita ? '#166534' : '#991B1B';
+  const badgeTxt = aceita ? '✓ NOTA FISCAL ACEITA' : '✕ NOTA FISCAL RECUSADA';
+
+  const html = `<div style="font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F4F2FA;padding:24px;border-radius:14px;color:#18181B">
+    <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB;box-shadow:0 8px 24px rgba(17,24,39,0.08)">
+      <div style="background:linear-gradient(135deg,#5B2EFF 0%,#3B14A8 100%);padding:24px 28px;display:flex;align-items:center;justify-content:space-between">
+        <img src="${SOW_LOGO_BRANCO_SRC}" alt="Snack" width="124" height="30" style="display:block;height:30px;width:auto">
+        <span style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#FDE047;text-transform:uppercase">Financeiro</span>
+      </div>
+      <div style="padding:26px 28px">
+        <div style="display:inline-block;background:${badgeBg};color:${badgeFg};font-size:11px;font-weight:700;letter-spacing:.06em;padding:5px 12px;border-radius:999px;margin-bottom:14px">${badgeTxt}</div>
+        <h2 style="margin:0 0 8px;font-size:19px;line-height:1.3;color:#111827">Olá, ${escapeHtml(forn)}!</h2>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#374151">
+          ${aceita
+            ? 'Sua Nota Fiscal foi conferida e <b>aceita</b> pelo time Financeiro da Snack. O pagamento seguirá conforme o vencimento informado.'
+            : 'Sua Nota Fiscal foi <b>recusada</b> na conferência do Financeiro da Snack. Confira o motivo abaixo e reenvie o documento corrigido pelo portal oficial.'}
+        </p>
+        <table style="width:100%;border-collapse:collapse;background:#FAF9FE;border:1px solid #EDE9FE;border-radius:10px;font-size:13px;margin-bottom:16px">
+          <tr><td style="padding:9px 14px;color:#6B7280;width:38%">Número da NF</td><td style="padding:9px 14px;font-weight:600;color:#111827">${escapeHtml(x.numero_nf || '—')}</td></tr>
+          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Valor</td><td style="padding:9px 14px;font-weight:700;color:#111827">${escapeHtml(val)}</td></tr>
+          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">CNPJ</td><td style="padding:9px 14px;font-family:monospace;color:#111827">${escapeHtml(recNfCnpjFmt(x.cnpj))}</td></tr>
+          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Referência</td><td style="padding:9px 14px;color:#111827">${escapeHtml(ref)}</td></tr>
+          <tr style="border-top:1px solid #EDE9FE"><td style="padding:9px 14px;color:#6B7280">Emissão · Vencimento</td><td style="padding:9px 14px;color:#111827">${escapeHtml(emis)} · ${escapeHtml(venc)}</td></tr>
+        </table>
+        ${nota ? `<div style="background:${aceita?'#F0FDF4':'#FEF2F2'};border-left:4px solid ${aceita?'#16A34A':'#EF4444'};padding:12px 14px;border-radius:8px;margin-bottom:18px;font-size:13px;color:#1F2937">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${aceita?'#15803D':'#B91C1C'};margin-bottom:4px">${aceita ? 'Observação do Financeiro' : 'Motivo da recusa'}</div>
+          <div style="white-space:pre-line">${escapeHtml(nota)}</div>
+        </div>` : ''}
+        ${!aceita ? '<p style="margin:0 0 14px;font-size:13px;color:#374151">Reenvio pelo portal oficial: <a href="https://pagamento.redesnack.com.br" style="color:#5B2EFF;font-weight:600">pagamento.redesnack.com.br</a></p>' : ''}
+        <p style="margin:0;font-size:12px;color:#6B7280">Em caso de dúvidas, responda para <a href="mailto:financeiro@redesnack.com.br" style="color:#5B2EFF">financeiro@redesnack.com.br</a>.</p>
+      </div>
+      <div style="background:#FAF9FE;border-top:1px solid #EDE9FE;padding:14px 28px;display:flex;align-items:center;justify-content:space-between">
+        <img src="${SOW_LOGO_ROXO_SRC}" alt="Snack" width="76" height="19" style="display:block;height:19px;width:auto">
+        <span style="font-size:11px;color:#6B7280">Rede Snack · Financeiro</span>
+      </div>
+    </div>
+  </div>`;
+
+  return { assunto, texto, html, para: x.email_remetente || '' };
+}
+
+function abrirRecNfEmailModal(id){
+  const x = (STATE.recNf.lista||[]).find(y => y.id === id);
+  if (!x) return;
+  const em = recNfMontarEmail(x);
+  STATE.recNf._ultimoEmail = em;
+  const old = document.getElementById('modal-recnf-email'); if (old) old.remove();
+  const mailtoHref = 'mailto:' + encodeURIComponent(em.para) + '?subject=' + encodeURIComponent(em.assunto) + '&body=' + encodeURIComponent(em.texto);
+  const div = document.createElement('div');
+  div.id = 'modal-recnf-email';
+  div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4';
+  div.innerHTML = `<div class="card w-full max-w-2xl max-h-[92vh] overflow-y-auto" onclick="event.stopPropagation()">
+    <div class="p-5 border-b border-ink-800 flex items-start justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="pill" style="background:#5B2EFF;color:#fff;font-weight:700">PROTÓTIPO · PRÉVIA</span>
+          <h3 class="font-bold text-lg">E-mail ao fornecedor</h3>
+        </div>
+        <div class="text-xs text-ink-400 mt-1">Nenhum e-mail foi enviado automaticamente. Use os botões abaixo para copiar ou abrir no seu cliente de e-mail.</div>
+      </div>
+      <button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById('modal-recnf-email').remove()">×</button>
+    </div>
+    <div class="p-5 space-y-3">
+      <div class="text-xs text-ink-300 space-y-1 bg-white/5 rounded-lg p-3">
+        <div><span class="text-ink-400">Para:</span> <span class="font-mono">${escapeHtml(em.para || '(e-mail do remetente não informado na planilha)')}</span></div>
+        <div><span class="text-ink-400">Assunto:</span> <b>${escapeHtml(em.assunto)}</b></div>
+      </div>
+      <div>${em.html}</div>
+    </div>
+    <div class="p-5 border-t border-ink-800 flex items-center justify-between gap-2 flex-wrap">
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="recnf-btn-copiar-txt" class="btn btn-ghost text-xs" onclick="recNfCopiarEmail('texto')">📋 Copiar texto</button>
+        <button id="recnf-btn-copiar-html" class="btn btn-ghost text-xs" onclick="recNfCopiarEmail('html')">📋 Copiar HTML</button>
+        <a class="btn btn-primary text-xs" href="${mailtoHref}">✉️ Abrir no e-mail (mailto)</a>
+      </div>
+      <button class="btn btn-ghost text-xs" onclick="document.getElementById('modal-recnf-email').remove()">Fechar</button>
+    </div>
+  </div>`;
+  div.addEventListener('keydown', ev => { if (ev.key === 'Escape') div.remove(); });
+  document.body.appendChild(div);
+}
+
+async function recNfCopiarEmail(tipo){
+  const em = STATE.recNf._ultimoEmail;
+  if (!em) return;
+  const val = tipo === 'html' ? em.html : ('Assunto: ' + em.assunto + '\n\n' + em.texto);
+  try {
+    await navigator.clipboard.writeText(val);
+    const id = tipo === 'html' ? 'recnf-btn-copiar-html' : 'recnf-btn-copiar-txt';
+    const b = document.getElementById(id);
+    if (b){ const old = b.textContent; b.textContent = '✓ Copiado!'; setTimeout(() => { b.textContent = old; }, 1800); }
+  } catch(e){
+    prompt('Copie o conteúdo abaixo:', val);
   }
 }
 
