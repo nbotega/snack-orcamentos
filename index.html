@@ -456,6 +456,8 @@ async function trocarPais(novoPais){
   await carregarPagamentos();
   await carregarRealizadosSilent();
   STATE._ultimaRecarga = Date.now();
+  try { aplicarAcessoNaUI(); } catch(e){}
+  if (!podeAba(STATE.route)){ navigate(primeiraAbaPermitida()); return; } // ex.: Recebimento de NFs não existe em Portugal
   render();
 }
 
@@ -5993,7 +5995,7 @@ function podeAba(r){
   if (r === 'pipeline') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('pipeline'));
   if (r === 'snackflow') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('snackflow'));
   if (r === 'snorder') return isAdminAcesso() || !!(a && a.ativo !== false && ((a.abas||[]).includes('snorder') || (a.areas||[]).includes('Financeiro'))); // financeiro: só leitura (Snorder × NF)
-  if (r === 'recebimento-nfs') return isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('recebimento-nfs'));
+  if (r === 'recebimento-nfs') return STATE.pais === 'BR' && (isAdminAcesso() || !!(a && a.ativo !== false && (a.abas||[]).includes('recebimento-nfs'))); // só Brasil: Portugal usa outro portal de invoices
   if (r === 'custos-job') return FEATURE_CUSTOS_JOB && !!(a && a.ativo !== false && (a.abas||[]).includes('custos-job')); // só quem tem a marcação explícita (não vale admin)
   if (!a) return true;
   if (a.ativo === false) return false;
