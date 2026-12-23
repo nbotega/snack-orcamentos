@@ -13444,9 +13444,42 @@ function renderRecNfLote(){
   return '<div class="card p-3 flex items-center gap-3 flex-wrap" style="border:1px solid #5B2EFF66;background:rgba(91,46,255,.08)">' + sel +
     '<span class="text-sm"><b class="tabular-nums">' + n.toLocaleString('pt-BR') + '</b> selecionada' + (n === 1 ? '' : 's') + '</span>' +
     '<label class="text-xs text-ink-400 flex items-center gap-2">Novo vencimento <input id="recnf-lote-data" type="date" class="input" style="padding:5px 8px;width:150px"></label>' +
-    '<button id="recnf-lote-ok" class="btn btn-primary text-xs" onclick="recNfAplicarLote()">Aplicar</button>' +
+    '<button id="recnf-lote-ok" class="btn btn-primary text-xs" onclick="recNfAplicarLote()">Aplicar data</button>' +
+    '<span class="w-px h-6 bg-ink-700 mx-1"></span>' +
+    '<label class="text-xs text-ink-400 flex items-center gap-2">Decisão <select id="recnf-lote-acao" class="input" style="padding:5px 8px;width:auto" onchange="document.getElementById(\'recnf-lote-motivo\').classList.toggle(\'hidden\', this.value !== \'recusada\')"><option value="aceita">Aceite</option><option value="recusada">Recusa</option></select></label>' +
+    '<input id="recnf-lote-motivo" class="input hidden" style="padding:5px 8px;width:260px" maxlength="1000" placeholder="Motivo da recusa (vale para todas) *">' +
+    '<label class="text-xs text-ink-300 flex items-center gap-1.5 cursor-pointer"><input id="recnf-lote-email" type="checkbox"> Enviar e-mail ao fornecedor <span class="text-ink-500">(protótipo: só prévia)</span></label>' +
+    '<button id="recnf-lote-dec-ok" class="btn btn-primary text-xs" onclick="recNfDecidirLote()">Aplicar decisão</button>' +
     '<button class="btn btn-ghost text-xs" onclick="recNfLimparSel()">Limpar seleção</button>' +
     '<span class="text-[11px] text-ink-500">Protótipo: salva só nesta base, não mexe na planilha.</span></div>';
+}
+async function recNfDecidirLote(){
+  const acao = document.getElementById('recnf-lote-acao')?.value === 'recusada' ? 'recusada' : 'aceita';
+  const motivo = (document.getElementById('recnf-lote-motivo')?.value || '').trim();
+  const email = !!document.getElementById('recnf-lote-email')?.checked;
+  const ids = [...STATE.recNf.sel]; if (!ids.length) return;
+  if (acao === 'recusada' && !motivo){ recNfToast('Informe o motivo da recusa (vale para todas).', true); return; }
+  const n = ids.length, rot = acao === 'aceita' ? 'Aceite' : 'Recusa';
+  let msg = 'Aplicar ' + rot + ' em ' + n + ' NF' + (n === 1 ? '' : 's') + '? (Só no protótipo, não mexe na planilha.)';
+  if (email) msg += '\n\nEnviar e-mail: ' + n + ' e-mail' + (n === 1 ? '' : 's') + ' ao fornecedor. ATENÇÃO: no protótipo NENHUM e-mail é enviado de verdade; ficam só as prévias (botão ✉️ em cada NF).';
+  if (!confirm(msg)) return;
+  const btn = document.getElementById('recnf-lote-dec-ok'); if (btn){ btn.disabled = true; btn.textContent = 'Aplicando…'; }
+  let ok = 0, falha = 0, ultimoErro = ''; const fila = ids.slice();
+  async function worker(){
+    while (fila.length){
+      const id = fila.shift();
+      try {
+        const r = await sb.rpc('nf_recebimento_proto_decidir', { p_id: id, p_status: acao, p_nota: acao === 'recusada' ? motivo : null });
+        if (r.error) throw r.error;
+        const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+        if (novo) STATE.recNf.lista = (STATE.recNf.lista||[]).map(y => y.id === novo.id ? novo : y);
+        ok++; STATE.recNf.sel.delete(id);
+      } catch(e){ falha++; ultimoErro = e?.message || String(e); }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  recNfAtualizarBadge(); recNfRepintar();
+  recNfToast(ok + ' atualizada' + (ok === 1 ? '' : 's') + ' (' + rot + ')' + (falha ? ' · ' + falha + ' falharam (' + ultimoErro + ')' : '') + (email ? ' · prévias de e-mail prontas, nada enviado' : ''), falha > 0);
 }
 async function recNfAplicarLote(){
   const data = document.getElementById('recnf-lote-data')?.value || '';
@@ -13513,8 +13546,7 @@ function renderRecNfTabela(lista){
           <td class="px-3 py-2 whitespace-nowrap text-right">
             <div class="inline-flex items-center gap-1">
               ${x.status_proto === 'pendente' ? `
-                <button class="btn text-[11px]" style="padding:4px 9px;background:#16A34A;color:#fff" onclick="abrirRecNfDecisao('${x.id}','aceita')">Aceitar</button>
-                <button class="btn btn-ghost text-[11px] text-red-400" style="padding:4px 9px" onclick="abrirRecNfDecisao('${x.id}','recusada')">Recusar</button>
+                <select class="input" style="padding:3px 6px;font-size:11px;width:auto" id="recnf-acao-${x.id}"><option value="aceita">Aceite</option><option value="recusada">Recusa</option></select><button class="btn btn-primary text-[11px]" style="padding:4px 10px" onclick="abrirRecNfDecisao('${x.id}', document.getElementById('recnf-acao-${x.id}').value)">Aplicar</button>
               ` : `
                 <button class="btn btn-ghost text-[11px]" style="padding:4px 9px" title="Prévia do e-mail" onclick="abrirRecNfEmailModal('${x.id}')">✉️</button>
                 <button class="btn btn-ghost text-[11px] text-ink-400" style="padding:4px 8px" title="Voltar p/ pendente" onclick="recNfVoltarPendente('${x.id}')">↩️</button>
@@ -13576,8 +13608,7 @@ function renderRecNfCard(x){
     <div class="flex items-center gap-2 mt-auto pt-1 flex-wrap">
       ${x.arquivo_url ? `<a class="btn btn-ghost text-xs" href="${escapeHtml(x.arquivo_url)}" target="_blank" rel="noopener noreferrer">📄 Arquivo no Drive</a>` : '<span class="text-xs text-ink-500">Sem link de arquivo</span>'}
       ${st === 'pendente' ? `
-        <button class="btn text-xs" style="background:#16A34A;color:#fff" onclick="abrirRecNfDecisao('${x.id}','aceita')">✅ Aceitar</button>
-        <button class="btn btn-ghost text-xs text-red-400" onclick="abrirRecNfDecisao('${x.id}','recusada')">❌ Recusar</button>
+        <select class="input" style="padding:3px 6px;font-size:11px;width:auto" id="recnf-acaoc-${x.id}"><option value="aceita">Aceite</option><option value="recusada">Recusa</option></select><button class="btn btn-primary text-[11px]" style="padding:4px 10px" onclick="abrirRecNfDecisao('${x.id}', document.getElementById('recnf-acaoc-${x.id}').value)">Aplicar</button>
       ` : `
         <button class="btn btn-ghost text-xs" onclick="abrirRecNfEmailModal('${x.id}')">✉️ Prévia do e-mail</button>
         <button class="btn btn-ghost text-xs text-ink-400" onclick="recNfVoltarPendente('${x.id}')">↩️ Voltar p/ pendente</button>
@@ -13669,8 +13700,8 @@ function abrirRecNfDecisao(id, acao){
         </div>
       `}
       <label class="flex items-center gap-2 text-xs text-ink-300 cursor-pointer">
-        <input id="recnf-dec-abrir-email" type="checkbox" checked>
-        Abrir a prévia do e-mail ao fornecedor logo após confirmar
+        <input id="recnf-dec-abrir-email" type="checkbox">
+        Enviar e-mail ao fornecedor <span class="text-ink-500">(protótipo: abre só a prévia, nenhum e-mail é enviado)</span>
       </label>
       <div id="recnf-dec-erro" class="text-xs text-red-400 hidden"></div>
     </div>
