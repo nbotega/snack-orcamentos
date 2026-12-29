@@ -552,7 +552,7 @@ function recalcularNextId(){
   STATE.nextId = max + 1;
 }
 function mapearOrcamentos(rows, squadByOrc){
-  return rows.map(x=>({
+  return rows.filter(x => String(x.id) !== '99999').map(x=>({
       id:x.id, data:x.data, data_inicio:x.data_inicio||x.data,
       cliente:x.cliente, projeto:x.projeto||'',
       tipo:x.tipo, status:x.status, meses:x.meses,
@@ -11007,8 +11007,8 @@ function snoCardLista(x){
       <div class="text-xs text-ink-400 mt-0.5">${escapeHtml(x.cliente||'')}${x.projeto ? ' · ' + escapeHtml(x.projeto) : ''} <span class="text-ink-500">(orç. ${escapeHtml(x.orcamento_id)})</span></div>
     </div>
     <div class="flex items-end justify-between gap-3">
-      <div class="font-display font-bold text-2xl tabular-nums ${cancelada?'line-through':''}">${snoFmt(x.valor, x.pais)}</div>
-      <div class="text-[11px] ${pendente?'text-yellow-300':'text-ink-400'} text-right leading-snug">${pendente ? `passa do saldo em<br><span class="tabular-nums font-semibold">${snoFmt(x.estouro_excedente, x.pais)}</span>` : `saldo da categoria<br><span class="tabular-nums">${snoFmt(x.saldo_antes, x.pais)} → ${snoFmt(x.saldo_depois, x.pais)}</span>`}</div>
+      <div class="font-display font-bold text-2xl tabular-nums ${cancelada?'line-through':''}">${x.sem_limite ? 'Sem limite' : snoFmt(x.valor, x.pais)}</div>
+      <div class="text-[11px] ${pendente?'text-yellow-300':'text-ink-400'} text-right leading-snug">${x.sem_limite ? 'Snorder ADM do ano<br><span class="font-semibold">sem limite de saldo</span>' : pendente ? `passa do saldo em<br><span class="tabular-nums font-semibold">${snoFmt(x.estouro_excedente, x.pais)}</span>` : `saldo da categoria<br><span class="tabular-nums">${snoFmt(x.saldo_antes, x.pais)} → ${snoFmt(x.saldo_depois, x.pais)}</span>`}</div>
     </div>
     ${pendente ? `<div class="text-[11px] text-yellow-300">Pedido de aprovação de estouro: ainda não desconta do saldo e não gera PDF. Saldo da categoria quando foi pedido: ${snoFmt(x.saldo_antes, x.pais)}.</div>` : ''}
     ${!pendente && x.estouro_aprovado_por ? `<div class="text-[11px] text-yellow-300">Estouro de ${snoFmt(x.estouro_excedente, x.pais)} aprovado por ${escapeHtml(x.estouro_aprovado_nome||x.estouro_aprovado_por)} em ${snoDataHora(x.estouro_aprovado_em, x.pais)}</div>` : ''}
@@ -11428,9 +11428,9 @@ function snoNfResumo(sno){
   const pendentes = sno.pais === 'BR' ? nfs.filter(n => n.abate_saldo !== true && n.status !== 'Reprovada') : [];
   const pendente = snoR2(pendentes.reduce((a,n) => a + Number(n.valor||0), 0));
   const pago = snoR2(validas.filter(n => n.status === 'Paga').reduce((a,n) => a + Number(n.valor||0), 0));
-  const saldo = snoR2(previsto - faturado);
+  const saldo = sno.sem_limite ? 0 : snoR2(previsto - faturado);
   const alertas = validas.reduce((a,n) => a + ((n.alertas||[]).length ? 1 : 0), 0);
-  return { nfs, parcelas: validas.map((n,i) => ({ num:i+1, nf:n })), reprovadas, previsto, faturado, pago, saldo, alertas, pendente, qtdPendentes: pendentes.length,
+  return { nfs, parcelas: validas.map((n,i) => ({ num:i+1, nf:n })), reprovadas, previsto, faturado, pago, saldo, alertas, pendente, qtdPendentes: pendentes.length, semLimite: !!sno.sem_limite,
            aguardando: sno.status === 'Ativa' && snoCents(saldo) > 0 };
 }
 async function snoNfCarregar(query){
@@ -11447,10 +11447,10 @@ function snoCardNfLinha(x){
   if (STATE.snoNf.semTabela || x.status === 'Pendente') return '';
   const r = snoNfResumo(x);
   return '<div class="rounded-lg px-3 py-2 bg-white/5 text-[11px] text-ink-300 flex flex-wrap gap-x-3 gap-y-1 items-center">' +
-    '<span>Faturado <b class="tabular-nums text-white">' + snoFmt(r.faturado, x.pais) + '</b> de ' + snoFmt(r.previsto, x.pais) + '</span>' +
+    '<span>Faturado <b class="tabular-nums text-white">' + snoFmt(r.faturado, x.pais) + '</b>' + (r.semLimite ? ' · sem limite' : ' de ' + snoFmt(r.previsto, x.pais)) + '</span>' +
     '<span>Pago <b class="tabular-nums">' + snoFmt(r.pago, x.pais) + '</b></span>' +
-    '<span>Saldo <b class="tabular-nums ' + (r.saldo < 0 ? 'text-red-400' : '') + '">' + snoFmt(r.saldo, x.pais) + '</b></span>' +
-    (r.qtdPendentes ? '<span class="text-yellow-300">Aguardando aceite: ' + snoFmt(r.pendente, x.pais) + ' (não abate)</span>' : '') +
+    '<span>Saldo <b class="tabular-nums ' + (r.saldo < 0 ? 'text-red-400' : '') + '">' + (r.semLimite ? 'Sem limite' : snoFmt(r.saldo, x.pais)) + '</b></span>' +
+    (r.qtdPendentes ? '<span class="text-yellow-300">Sem abatimento: ' + snoFmt(r.pendente, x.pais) + '</span>' : '') +
     (r.alertas ? '<span class="text-yellow-300">⚠ ' + r.alertas + ' alerta' + (r.alertas === 1 ? '' : 's') + '</span>' : '') +
     (x.fornecedor_cnpj ? '<span class="text-ink-500">CNPJ ' + escapeHtml(snoCnpjFmt(x.fornecedor_cnpj)) + '</span>' : '') +
   '</div>';
@@ -11495,7 +11495,7 @@ function snoNfPainelHtml(x){
       '<td class="p-2 text-right tabular-nums font-semibold">' + snoFmt(n.valor, x.pais) + '</td>' +
       '<td class="p-2 whitespace-nowrap text-ink-400">' + (n.data_emissao ? fmtData(n.data_emissao) : '—') + '</td>' +
       '<td class="p-2 whitespace-nowrap text-ink-400">' + (n.data_vencimento ? fmtData(n.data_vencimento) : '—') + '</td>' +
-      '<td class="p-2 whitespace-nowrap">' + snoPillNf(n.status) + (x.pais === 'BR' && n.abate_saldo !== true ? '<div class="text-[10px] text-ink-400 mt-0.5">' + (n.status === 'Reprovada' ? 'Não abate o saldo' : 'Não abate até o Aceite') + '</div>' : '') + (n.status === 'Paga' && n.pago_em ? '<div class="text-[10px] text-ink-500 mt-0.5">em ' + fmtData(n.pago_em) + '</div>' : '') + '</td>' +
+      '<td class="p-2 whitespace-nowrap">' + snoPillNf(n.status) + (x.pais === 'BR' && n.abate_saldo !== true ? '<div class="text-[10px] text-ink-400 mt-0.5">' + (n.status === 'Reprovada' ? 'Não abate o saldo (recusada)' : 'Não abate o saldo') + '</div>' : '') + (n.status === 'Paga' && n.pago_em ? '<div class="text-[10px] text-ink-500 mt-0.5">em ' + fmtData(n.pago_em) + '</div>' : '') + '</td>' +
       '<td class="p-2">' + (alerts || '<span class="text-ink-600">—</span>') + '</td>' +
       '<td class="p-2 whitespace-nowrap text-[11px] text-ink-500">recebida ' + escapeHtml(snoDataHora(n.recebida_em, x.pais)) + '</td>' +
       '<td class="p-2 whitespace-nowrap text-right">' + link + ' ' + pagar + '</td></tr>';
@@ -11514,10 +11514,10 @@ function snoNfPainelHtml(x){
       '<button class="text-ink-400 hover:text-white text-xl leading-none" onclick="document.getElementById(\'modal-sno-nf\').remove()" aria-label="Fechar">×</button></div></div>' +
     '<div class="p-6 space-y-4">' +
       (STATE.snoNf.semTabela ? '<div class="rounded-xl p-3 border border-yellow-500/40 bg-yellow-500/10 text-sm">O registro de NFs ainda não foi ativado no banco.</div>' : '') +
-      '<div class="grid grid-cols-2 md:grid-cols-4 gap-3">' + kpi('Previsto', r.previsto) + kpi('Faturado', r.faturado) + kpi('Pago', r.pago, 'text-blue-300') + kpi('Saldo a faturar', r.saldo, r.saldo < 0 ? 'text-red-400' : 'text-green-400') + '</div>' +
+      '<div class="grid grid-cols-2 md:grid-cols-4 gap-3">' + kpi('Previsto', r.semLimite ? 'Sem limite' : r.previsto) + kpi('Faturado', r.faturado) + kpi('Pago', r.pago, 'text-blue-300') + kpi('Saldo a faturar', r.semLimite ? 'Sem limite' : r.saldo, r.saldo < 0 ? 'text-red-400' : 'text-green-400') + '</div>' +
       '<div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-[10px] uppercase tracking-widest text-ink-500 text-left"><th class="p-2">Parcela</th><th class="p-2">NF</th><th class="p-2 text-right">Valor</th><th class="p-2">Emissão</th><th class="p-2">Vencimento</th><th class="p-2">Status</th><th class="p-2">Alertas</th><th class="p-2"></th><th class="p-2"></th></tr></thead><tbody>' +
         (linhas || '<tr><td class="p-4 text-center text-ink-400" colspan="9">Nenhuma NF recebida ainda.</td></tr>') + '</tbody></table></div>' +
-      '<div class="text-[11px] text-ink-500">As NFs chegam pelo formulário oficial de envio de NFs com o Nº da Snorder. ' + (x.pais === 'BR' ? 'No Brasil, só as NFs aceitas na aba Recebimento de NFs reduzem o saldo. ' : 'Aprovada/Reprovada vêm dos links do e-mail de aprovação. ') + 'Paga vem da coluna "Pago em" da planilha do financeiro' + (fin ? ' ou do botão "Marcar como paga"' : '') + '. Uma Snorder por contratação: as parcelas são as NFs, controladas pelo saldo.</div>' +
+      '<div class="text-[11px] text-ink-500">As NFs chegam pelo formulário oficial de envio de NFs com o Nº da Snorder. ' + (x.pais === 'BR' ? 'No Brasil, a NF reduz o saldo da Snorder desde que é vinculada; a Recusa libera o saldo. ' : 'Aprovada/Reprovada vêm dos links do e-mail de aprovação. ') + 'Paga vem da coluna "Pago em" da planilha do financeiro' + (fin ? ' ou do botão "Marcar como paga"' : '') + '. Uma Snorder por contratação: as parcelas são as NFs, controladas pelo saldo.</div>' +
     '</div>';
 }
 async function snoNfMarcarPaga(nfId){
@@ -11754,20 +11754,20 @@ function snoRealizadoRepintar(){
   const porJob = {};
   Z.ids.map(id => STATE.snoNf.snorders[id]).filter(s => s && s.status === 'Ativa').forEach(s => {
     const r = snoNfResumo(s); const j = porJob[s.orcamento_id] || (porJob[s.orcamento_id] = { id:s.orcamento_id, cliente:s.cliente, projeto:s.projeto, previsto:0, faturado:0, pago:0, saldo:0, n:0 });
-    j.previsto += r.previsto; j.faturado += r.faturado; j.pago += r.pago; j.saldo += r.saldo; j.n++;
+    j.previsto += r.semLimite ? 0 : r.previsto; j.faturado += r.faturado; j.pago += r.pago; j.saldo += r.saldo; j.n++; if (r.semLimite) j.adm = true;
   });
   const orcs = Object.fromEntries((STATE.orcamentos||[]).map(o => [String(o.id), o]));
   const jobs = Object.values(porJob).sort((a,b) => String(b.id).localeCompare(String(a.id), 'pt-BR', { numeric:true }));
-  const tot = jobs.reduce((t,j) => { const o = orcs[String(j.id)]; t.orc += o ? calcularOrcadoDoOrc(o).total : 0; t.previsto += j.previsto; t.faturado += j.faturado; t.pago += j.pago; t.saldo += j.saldo; return t; }, { orc:0, previsto:0, faturado:0, pago:0, saldo:0 });
+  const tot = jobs.filter(j => !j.adm).reduce((t,j) => { const o = orcs[String(j.id)]; t.orc += o ? calcularOrcadoDoOrc(o).total : 0; t.previsto += j.previsto; t.faturado += j.faturado; t.pago += j.pago; t.saldo += j.saldo; return t; }, { orc:0, previsto:0, faturado:0, pago:0, saldo:0 });
   const f = v => snoFmt(v, Z.pais);
   box.innerHTML = '<div class="card p-5"><div class="font-display font-bold text-lg">Snorders × NFs por job <span class="text-xs text-ink-400 font-normal">(todas as datas · só financeiro e administradores)</span></div>' +
-    '<div class="text-xs text-ink-400 mb-3">Previsto nas Snorders ativas, faturado pelas NFs ' + (STATE.pais === 'BR' ? 'aceitas' : 'recebidas') + ' com Nº da Snorder e pago. Não entra nos totais acima (que vêm da planilha importada), para não duplicar.</div>' +
+    '<div class="text-xs text-ink-400 mb-3">Previsto nas Snorders ativas, faturado pelas NFs ' + (STATE.pais === 'BR' ? 'vinculadas e não recusadas' : 'recebidas') + ' com Nº da Snorder e pago. Não entra nos totais acima (que vêm da planilha importada), para não duplicar.</div>' +
     (jobs.length ? '<div class="overflow-x-auto"><table class="w-full text-sm"><thead class="bg-white/5"><tr class="text-[10px] uppercase tracking-widest text-ink-400 text-left"><th class="p-3">JOB</th><th class="p-3">Cliente · Projeto</th><th class="p-3 text-right">Orçado</th><th class="p-3 text-right">Previsto Snorders</th>' +
       (Z.nfsOk ? '<th class="p-3 text-right">Faturado (NFs)</th><th class="p-3 text-right">Pago</th><th class="p-3 text-right">Saldo a faturar</th>' : '') + '</tr></thead><tbody>' +
       jobs.map(j => { const o = orcs[String(j.id)]; return '<tr class="border-t border-white/5"><td class="p-3 font-display font-bold text-laranja">' + escapeHtml(j.id) + '</td><td class="p-3 text-xs">' + escapeHtml(j.cliente||'') + (j.projeto ? ' · ' + escapeHtml(j.projeto) : '') + ' <span class="text-ink-500">(' + j.n + ' Snorder' + (j.n === 1 ? '' : 's') + ')</span></td>' +
-        '<td class="p-3 text-right text-ink-300">' + (o ? f(calcularOrcadoDoOrc(o).total) : '—') + '</td><td class="p-3 text-right">' + f(j.previsto) + '</td>' +
-        (Z.nfsOk ? '<td class="p-3 text-right">' + f(j.faturado) + '</td><td class="p-3 text-right">' + f(j.pago) + '</td><td class="p-3 text-right ' + (j.saldo < 0 ? 'text-red-400' : '') + '">' + f(j.saldo) + '</td>' : '') + '</tr>'; }).join('') +
-      '</tbody><tfoot><tr class="border-t-2 border-white/20 bg-white/5 font-bold"><td class="p-3" colspan="2">Total</td><td class="p-3 text-right">' + f(tot.orc) + '</td><td class="p-3 text-right">' + f(tot.previsto) + '</td>' +
+        '<td class="p-3 text-right text-ink-300">' + (o ? f(calcularOrcadoDoOrc(o).total) : '—') + '</td><td class="p-3 text-right">' + (j.adm ? 'Sem limite' : f(j.previsto)) + '</td>' +
+        (Z.nfsOk ? '<td class="p-3 text-right">' + f(j.faturado) + '</td><td class="p-3 text-right">' + f(j.pago) + '</td><td class="p-3 text-right ' + (j.saldo < 0 ? 'text-red-400' : '') + '">' + (j.adm ? 'Sem limite' : f(j.saldo)) + '</td>' : '') + '</tr>'; }).join('') +
+      '</tbody><tfoot><tr class="border-t-2 border-white/20 bg-white/5 font-bold"><td class="p-3" colspan="2">Total' + (jobs.some(j => j.adm) ? ' <span class="text-ink-400 font-normal text-xs">(sem o job 99999 · Despesas Administrativas, listado à parte)</span>' : '') + '</td><td class="p-3 text-right">' + f(tot.orc) + '</td><td class="p-3 text-right">' + f(tot.previsto) + '</td>' +
       (Z.nfsOk ? '<td class="p-3 text-right">' + f(tot.faturado) + '</td><td class="p-3 text-right">' + f(tot.pago) + '</td><td class="p-3 text-right">' + f(tot.saldo) + '</td>' : '') + '</tr></tfoot></table></div>'
       : '<div class="text-sm text-ink-400 p-4">Nenhuma Snorder ativa neste país.</div>') + '</div>';
 }
@@ -13162,6 +13162,46 @@ function recNfPodeCriarSnorder(x){
          !!STATE.recNf.regras?.pode_criar_snorder && usuarioPodeEditarSnorder() &&
          !recNfTemSnorder(x);
 }
+function recNfAdmBtn(x){
+  if (!recNfPodeCriarSnorder(x)) return '';
+  return '<button type="button" class="btn btn-ghost text-[11px]" style="padding:4px 9px" title="Vincular à Snorder ADM do job 99999" onclick="abrirRecNfAdm(\'' + escapeHtml(x.id) + '\')">ADM 99999</button>';
+}
+function abrirRecNfAdm(id){
+  const x = (STATE.recNf.lista||[]).find(y => y.id === id);
+  if (!x || !recNfPodeCriarSnorder(x)) return;
+  document.getElementById('modal-recnf-adm')?.remove();
+  const div = document.createElement('div');
+  div.id = 'modal-recnf-adm';
+  div.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4';
+  div.innerHTML = '<div class="card w-full max-w-md" role="dialog" aria-modal="true">' +
+    '<div class="p-5 border-b border-ink-800"><h3 class="font-bold text-lg">Vincular à Snorder ADM</h3>' +
+    '<div class="text-xs text-ink-400 mt-1">Job 99999 · Despesas Administrativas. A Snorder ADM do ano não tem limite de saldo. O valor passa a contar nela.</div></div>' +
+    '<div class="p-5 space-y-3"><label class="block text-xs text-ink-300">Tipo de despesa *' +
+    '<select id="recnf-adm-cat" class="input mt-1 w-full"><option value="">Selecione…</option>' +
+    Object.keys(SNO_CATS).map(k => '<option value="' + k + '">' + escapeHtml(SNO_CATS[k].nome) + '</option>').join('') +
+    '</select></label><div id="recnf-adm-erro" class="text-xs text-red-400 hidden"></div>' +
+    '<div class="flex justify-end gap-3"><button type="button" class="btn btn-ghost" onclick="document.getElementById(\'modal-recnf-adm\')?.remove()">Cancelar</button>' +
+    '<button type="button" id="recnf-adm-ok" class="btn btn-primary" onclick="salvarRecNfAdm(\'' + escapeHtml(id) + '\')">Vincular</button></div></div></div>';
+  document.body.appendChild(div);
+}
+async function salvarRecNfAdm(id){
+  const m = document.getElementById('modal-recnf-adm'); if (!m) return;
+  const err = m.querySelector('#recnf-adm-erro');
+  const cat = m.querySelector('#recnf-adm-cat').value;
+  if (!cat){ err.textContent='Escolha o tipo de despesa.'; err.classList.remove('hidden'); return; }
+  const btn = m.querySelector('#recnf-adm-ok'); btn.disabled = true;
+  try {
+    const r = await sb.rpc('nf_recebimento_vincular_adm', { p_id: id, p_categoria: cat });
+    if (r.error) throw r.error;
+    const novo = Array.isArray(r.data) ? r.data[0] : r.data;
+    if (novo) STATE.recNf.lista = (STATE.recNf.lista||[]).map(y => y.id===novo.id ? novo : y);
+    await recNfCarregarRegras();
+    m.remove(); recNfRepintar(); recNfAtualizarSaldos();
+    recNfToast('NF vinculada à Snorder ADM ' + (novo?.snorder_numero || '') + '.');
+  } catch(e){
+    err.textContent = recNfErroSnorder(e); err.classList.remove('hidden'); btn.disabled = false;
+  }
+}
 function recNfCriarSnorderBtn(x){
   if (!recNfPodeCriarSnorder(x)) return '';
   return '<button type="button" class="btn btn-ghost text-[11px]" style="padding:4px 9px" onclick="abrirRecNfCriarSnorder(\'' + escapeHtml(x.id) + '\')">+ Criar Snorder</button>';
@@ -13244,7 +13284,7 @@ async function abrirRecNfCriarSnorder(id){
   try {
     const r = await sb.from('orcamentos').select('id,cliente,projeto,pais,status').eq('pais','BR').eq('status','Aprovada').limit(10000);
     if (r.error) throw r.error;
-    const lista = (r.data||[]).sort((a,b)=> String(b.id).localeCompare(String(a.id), 'pt-BR', {numeric:true}));
+    const lista = (r.data||[]).filter(o => String(o.id) !== '99999').sort((a,b)=> String(b.id).localeCompare(String(a.id), 'pt-BR', {numeric:true}));
     const job = String(x.job || x.orcamento_snorder || '').trim();
     let match = lista.find(o => String(o.id) === job);
     if (!match){
@@ -13287,7 +13327,7 @@ async function salvarRecNfCriarSnorder(id, estouro){
     await recNfCarregarRegras();
     m.remove(); recNfRepintar();
     const st=STATE.recNf.snorders?.[novo.snorder_numero]?.status;
-    recNfToast('Snorder '+novo.snorder_numero+' criada e vinculada.'+(st==='Pendente'?' Aguardando aprovação do estouro.':' Agora você pode dar o Aceite.'));
+    recNfToast('Snorder '+novo.snorder_numero+' criada e vinculada.'+(st==='Pendente'?' Aguardando aprovação do estouro.':' O valor já conta no saldo desta Snorder.'));
   } catch(e){
     mostrar(recNfErroSnorder(e));
     if (/saldo_insuficiente/.test(String(e?.message||''))) m.querySelector('#recnf-cs-estouro').classList.remove('hidden');
@@ -13441,7 +13481,7 @@ function renderRecebimentoNfs(){
     <div class="rounded-xl p-3.5 border border-purple-500/40 bg-purple-500/10 flex items-center justify-between gap-3 flex-wrap">
       <div class="text-xs leading-relaxed">
         <span class="pill" style="background:#5B2EFF;color:#fff;font-weight:700;margin-right:6px">PROTÓTIPO</span>
-        <b>Recebimento de NFs</b> — uma NF vinculada a uma Snorder só reduz o saldo depois do <b>Aceite</b>. NFs pendentes ou recusadas não reduzem o saldo.
+        <b>Recebimento de NFs</b> — uma NF reduz o saldo da Snorder assim que fica vinculada a ela (envio pelo portal com Snorder ou botão Criar Snorder). A <b>Recusa</b> libera o saldo; voltar para pendente volta a contar.
         ${s.regras ? (s.regras.exige_snorder ? 'O Aceite agora exige uma Snorder.' : 'Até ' + escapeHtml(snoDataBR(s.regras.sem_snorder_ate)) + ', inclusive, é possível aceitar NFs sem Snorder.') : ''}
         A planilha oficial não é alterada e os e-mails ao fornecedor são exibidos apenas como <b>prévia</b> (nenhum e-mail é disparado automaticamente).
         ${s.ultimaImportacao ? `<span class="text-ink-400 ml-1">Última importação: ${recNfDataHoraBR(s.ultimaImportacao)}</span>` : ''}
@@ -13628,7 +13668,7 @@ async function recNfDecidirLote(){
   const ids = [...STATE.recNf.sel]; if (!ids.length) return;
   if (acao === 'recusada' && !motivo){ recNfToast('Informe o motivo da recusa (vale para todas).', true); return; }
   const n = ids.length, rot = acao === 'aceita' ? 'Aceite' : 'Recusa';
-  let msg = 'Aplicar ' + rot + ' em ' + n + ' NF' + (n === 1 ? '' : 's') + '? (NFs aceitas com Snorder reduzem o saldo. A planilha oficial não é alterada.)';
+  let msg = 'Aplicar ' + rot + ' em ' + n + ' NF' + (n === 1 ? '' : 's') + '? (NFs vinculadas a uma Snorder já contam no saldo; a Recusa libera. A planilha oficial não é alterada.)';
   if (email) msg += '\n\nEnviar e-mail: ' + n + ' e-mail' + (n === 1 ? '' : 's') + ' ao fornecedor. ATENÇÃO: no protótipo NENHUM e-mail é enviado de verdade; ficam só as prévias (botão ✉️ em cada NF).';
   if (!confirm(msg)) return;
   const btn = document.getElementById('recnf-lote-dec-ok'); if (btn){ btn.disabled = true; btn.textContent = 'Aplicando…'; }
@@ -13716,7 +13756,7 @@ function renderRecNfTabela(lista){
             <div class="inline-flex items-center gap-1">
               ${x.status_proto === 'pendente' ? `
                 ${recNfAcaoHtml(x, 'acao')}
-                ${recNfCriarSnorderBtn(x)}
+                ${recNfCriarSnorderBtn(x)}${recNfAdmBtn(x)}
               ` : `
                 <button class="btn btn-ghost text-[11px]" style="padding:4px 9px" title="Prévia do e-mail" onclick="abrirRecNfEmailModal('${x.id}')">✉️</button>
                 <button class="btn btn-ghost text-[11px] text-ink-400" style="padding:4px 8px" title="Voltar p/ pendente" onclick="recNfVoltarPendente('${x.id}')">↩️</button>
@@ -13779,7 +13819,7 @@ function renderRecNfCard(x){
       ${x.arquivo_url ? `<a class="btn btn-ghost text-xs" href="${escapeHtml(x.arquivo_url)}" target="_blank" rel="noopener noreferrer">📄 Arquivo no Drive</a>` : '<span class="text-xs text-ink-500">Sem link de arquivo</span>'}
       ${st === 'pendente' ? `
         ${recNfAcaoHtml(x, 'acaoc')}
-                ${recNfCriarSnorderBtn(x)}
+                ${recNfCriarSnorderBtn(x)}${recNfAdmBtn(x)}
       ` : `
         <button class="btn btn-ghost text-xs" onclick="abrirRecNfEmailModal('${x.id}')">✉️ Prévia do e-mail</button>
         <button class="btn btn-ghost text-xs text-ink-400" onclick="recNfVoltarPendente('${x.id}')">↩️ Voltar p/ pendente</button>
@@ -13887,7 +13927,7 @@ function abrirRecNfDecisao(id, acao, email){
         Esta ação não altera a planilha oficial nem envia e-mail automático ao fornecedor.
       </div>
       ${aceitando ? `
-        <div class="text-sm text-ink-200">A NF será movida para <b>Base Aceitas</b>. ${recNfTemSnorder(x) ? 'O valor de ' + recNfValorFmt(x.valor, x.valor_raw) + ' reduzirá o saldo da Snorder <b>' + escapeHtml(x.snorder_numero) + '</b>.' : 'Esta NF está sem Snorder e não reduzirá o saldo de nenhuma Snorder.'} ${email ? 'A prévia do e-mail de aprovação será aberta em seguida.' : ''}</div>
+        <div class="text-sm text-ink-200">A NF será movida para <b>Base Aceitas</b>. ${recNfTemSnorder(x) ? 'O valor de ' + recNfValorFmt(x.valor, x.valor_raw) + ' já está no saldo da Snorder <b>' + escapeHtml(x.snorder_numero) + '</b>, desde o vínculo.' : 'Esta NF está sem Snorder e não reduzirá o saldo de nenhuma Snorder.'} ${email ? 'A prévia do e-mail de aprovação será aberta em seguida.' : ''}</div>
       ` : `
         <div>
           <label class="text-xs text-ink-400">Motivo da recusa * (aparece na prévia do e-mail ao fornecedor)</label>
@@ -13940,7 +13980,7 @@ async function confirmarRecNfDecisao(id, acao){
 }
 
 async function recNfVoltarPendente(id){
-  if (!confirm('Voltar esta NF para Pendente? Ela deixará de reduzir o saldo da Snorder. (Não altera a planilha oficial.)')) return;
+  if (!confirm('Voltar esta NF para Pendente? Se ela estiver vinculada a uma Snorder, voltará a contar no saldo. (Não altera a planilha oficial.)')) return;
   try {
     const r = await sb.rpc('nf_recebimento_proto_decidir', { p_id: id, p_status: 'pendente', p_nota: null });
     if (r.error) throw r.error;
